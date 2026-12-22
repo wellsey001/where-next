@@ -334,7 +334,10 @@ class PlaceSearch(
 
     private var me: Pair<Double, Double>? = null
     private var finding = false
-    private var useMe = trip?.second == null
+    /** Looking near you rather than near the trip. Once chosen, it stays chosen for this plan. */
+    var useMe = trip?.second == null
+        private set
+    private var chose = false
     private var kind: Kind? = null
 
     init {
@@ -360,6 +363,9 @@ class PlaceSearch(
             }
         })
     }
+
+    /** Starts off looking near you, because that was chosen a moment ago. */
+    fun nearMe() { useMe = true; chose = true; drawChips() }
 
     /** Cancels the lookup that filling in the box would start. */
     fun quiet() {
@@ -393,11 +399,11 @@ class PlaceSearch(
         }, lp(WRAP, WRAP).apply { marginEnd = a.dp(8) })
         nearRow.removeAllViews()
         nearRow.addView(a.chip("Near me", useMe && Here.allowed(a)) {
-            useMe = true
+            useMe = true; chose = true
             drawChips()
             if (Here.allowed(a)) locate(true) else askLocation()
         }, lp(WRAP, WRAP).apply { marginEnd = a.dp(8) })
-        if (trip?.second != null) nearRow.addView(a.chip("Near ${trip.first}", !useMe) { useMe = false; drawChips(); again() })
+        if (trip?.second != null) nearRow.addView(a.chip("Near ${trip.first}", !useMe) { useMe = false; chose = true; drawChips(); again() })
     }
 
     /** Finds the phone. If you're already where the trip is, "near me" becomes the usual choice. */
@@ -411,7 +417,7 @@ class PlaceSearch(
             finding = false
             me = found
             val at = trip?.second
-            if (!chosen && found != null && at != null && Rank.km(found, at.first, at.second) <= Rank.NEAR) useMe = true
+            if (!chosen && !chose && found != null && at != null && Rank.km(found, at.first, at.second) <= Rank.NEAR) useMe = true
             drawChips()
             if (chosen && found == null) say("Couldn't find where you are. Check location is on for your phone.")
             else if (useMe || chosen) again()

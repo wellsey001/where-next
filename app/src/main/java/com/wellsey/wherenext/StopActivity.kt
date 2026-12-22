@@ -24,6 +24,7 @@ class StopActivity : Activity() {
     private var name: EditText? = null
     private var address: EditText? = null
     private var search: PlaceSearch? = null
+    private var nearMe = false
     private lateinit var where: LinearLayout
     private lateinit var whenBox: LinearLayout
     private lateinit var alertBox: LinearLayout
@@ -83,6 +84,7 @@ class StopActivity : Activity() {
         place = null; name = null; address = null
         where.removeAllViews()
         val ps = PlaceSearch(this, "Search for a place", false, trip.name to trip.centre(), { requestPermissions(Here.WANTED, 1) }) { link = null; changed = true; showPlace(it) }
+        if (nearMe) ps.nearMe()
         search = ps
         where.addView(ps)
         if (text.isNotEmpty()) ps.input.setText(text)
@@ -100,6 +102,7 @@ class StopActivity : Activity() {
     }
 
     private fun showPlace(p: Place) {
+        search?.let { nearMe = it.useMe }
         place = p; search = null
         where.removeAllViews()
         val n = field("Name", p.name).apply { setSingleLine(); contentDescription = null }

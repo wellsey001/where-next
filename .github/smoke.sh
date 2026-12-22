@@ -43,6 +43,7 @@ tap "Town, city or country"; adb shell input text "Lisbon"; shot 02-destination 
 tap "Lisbon"; shot 03-trip 3
 tap "Save trip"; shot 04-no-plans 2
 
+if [ -z "$QUICK" ]; then   # QUICK goes straight to the lookup tests
 plan "Belem%sTower"; shot 05-lookup 1
 tap "Tower of Bel[^\"]*"; shot 06-picked 6
 tap "Time, Set a time"; tap "OK"; shot 07-timed 1
@@ -76,6 +77,7 @@ adb shell cmd uimode night yes
 adb shell am start -n $PKG/.MainActivity; shot 16-dark 3
 adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity; shot 17-after-restart 3
 
+fi
 adb shell cmd uimode night no; sleep 2
 # Lookup: country first, near me, kinds of place
 adb shell am start -n $PKG/.MainActivity; sleep 2
@@ -87,7 +89,7 @@ back() { adb shell input keyevent KEYCODE_BACK; sleep 1; adb shell input keyeven
 look; tap "Pubs"; shot 22-pubs-lisbon 5
 tap "Near me"; shot 23-pubs-me 8
 tap "Train stations"; shot 24-trains-me 5
-tap "Shops"; shot 25-shops-me 5
+adb shell input swipe 700 640 200 640 300; sleep 1; tap "Shops"; shot 25-shops-me 5
 tap "Attractions"; shot 26-see-me 5
 tap "Search for a place"; adb shell input text "leeds%strain%sstation"; sleep 5; adb shell input keyevent KEYCODE_BACK; shot 27-leeds-station 1
 tap "Leeds station"; shot 28-picked 5

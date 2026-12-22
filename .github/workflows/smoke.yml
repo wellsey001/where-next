@@ -3,6 +3,13 @@ name: Smoke test
 # Installs the APK on an emulator, opens each screen, and saves screenshots and any crash log.
 on:
   workflow_dispatch:
+    inputs:
+      quick:
+        description: "Any text: only test the place lookup"
+        default: ""
+
+env:
+  QUICK: ${{ inputs.quick }}
 
 jobs:
   smoke:
