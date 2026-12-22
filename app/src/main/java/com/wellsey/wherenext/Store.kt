@@ -86,6 +86,15 @@ class Prefs(ctx: Context) {
         get() = p.getString("googleKey", "") ?: ""
         set(v) = p.edit().putString("googleKey", v.trim()).apply()
 
+    /** Country to suggest places from first: a two-letter code, "" for the phone's own, or [Here.NONE]. */
+    var country: String
+        get() = p.getString("country", "") ?: ""
+        set(v) = p.edit().putString("country", v).apply()
+
+    var askedLocation: Boolean
+        get() = p.getBoolean("askedLocation", false)
+        set(v) = p.edit().putBoolean("askedLocation", v).apply()
+
     var lastTrip: String?
         get() = p.getString("lastTrip", null)
         set(v) = p.edit().putString("lastTrip", v).apply()

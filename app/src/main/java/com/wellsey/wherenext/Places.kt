@@ -24,16 +24,8 @@ import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.tan
 
-data class Place(
-    val name: String,
-    val address: String,
-    val lat: Double? = null,
-    val lon: Double? = null,
-    val googleId: String? = null,
-)
-
 /** What a lookup found, and anything worth saying about it. */
-class Found(val places: List<Place>, val note: String? = null)
+class Found(val places: List<Place>, val note: String? = null, val from: Pair<Double, Double>? = null)
 
 /**
  * Place lookup, map pictures and directions. With a Google key in Settings, places come from Google.
@@ -47,14 +39,31 @@ object Places {
     /** Groups one lookup's keystrokes together, which is how Google prices them. */
     fun newSession(): String = UUID.randomUUID().toString()
 
-    /** Looks up what's been typed so far. Call off the main thread. */
-    fun search(ctx: Context, query: String, near: Pair<Double, Double>?, session: String): Found {
+    /**
+     * Looks up what's been typed so far. [towns] is for a trip's destination, so only towns, regions and countries.
+     * Call off the main thread.
+     */
+    fun search(ctx: Context, query: String, near: Pair<Double, Double>?, session: String, towns: Boolean): Found {
         val q = query.trim()
         if (q.length < 3) return Found(emptyList())
+        val country = Here.country(ctx)
+        val asked = if (towns) null else Kind.read(q)
+        if (asked != null) {
+            if (asked.text == null) return nearby(ctx, asked.kind, near)
+            if (asked.around) {
+                val town = try { Rank.towns(photon(asked.text, null, TOWNS) + home(asked.text, country, TOWNS), country, asked.text).firstOrNull() }
+                    catch (_: Exception) { return Found(emptyList(), OFFLINE) }
+                if (town?.lat != null) return nearby(ctx, asked.kind, town.lat to town.lon!!).let { r ->
+                    Found(r.places, r.note ?: "${asked.kind.label} in ${town.name}, ${town.address}")
+                }
+            }
+        }
         var note: String? = null
         key(ctx)?.let { k ->
             try {
-                val r = google(k, q, near, session)
+                var r = google(k, q, near, session, country, false)
+                // With nowhere to look near, ask for the chosen country on its own first
+                if (near == null && country != null) r = (google(k, q, null, session, country, true).take(3) + r).distinctBy { it.googleId }
                 return Found(r, if (r.isEmpty()) "Google found nothing for that." else null)
             } catch (e: Refused) {
                 note = "Google refused your key (${e.message}). These are from OpenStreetMap."
@@ -62,16 +71,58 @@ object Places {
         }
         var offline = false
         try {
-            val r = photon(q, near)
-            if (r.isNotEmpty()) return Found(r, note)
+            val r = if (towns) Rank.towns(photon(q, null, TOWNS) + home(q, country, TOWNS), country, q)
+            else {
+                // "Leeds train station" is just called "Leeds", so match the name among stations before anything else
+                val kind = asked?.text?.let { t ->
+                    val tags = asked.kind.tags
+                    Rank.places((photon(t, near, tags) + home(t, country, tags)).map { named(it, asked.kind) }, near, country, t, 5)
+                }.orEmpty()
+                val rest = Rank.places(photon(q, near) + home(q, country), near, country, q)
+                (kind + rest).distinctBy { Rank.plain(it.name) to Rank.plain(it.address) }.take(8)
+            }
+            if (r.isNotEmpty()) return Found(r, note, near)
         } catch (_: Exception) { offline = true }
         val r = geocoder(ctx, q)
         return Found(r, when {
             r.isNotEmpty() -> note
-            offline -> "Couldn't look that up. Check your connection."
+            offline -> OFFLINE
             else -> "No matches. Try adding the town, or keep what you typed."
-        })
+        }, near)
     }
+
+    /** The closest places of one kind. Call off the main thread. */
+    fun nearby(ctx: Context, kind: Kind, near: Pair<Double, Double>?): Found {
+        if (near == null) return Found(emptyList(), "Tap Near me, or type a town: \"${kind.label.lowercase()} in York\".")
+        var note: String? = null
+        key(ctx)?.let { k ->
+            try { return Found(googleNearby(k, kind, near), null, near) } catch (e: Refused) {
+                note = "Google refused your key (${e.message}). These are from OpenStreetMap."
+            } catch (_: Exception) {}
+        }
+        return try {
+            fun within(km: Int) = photonList("https://photon.komoot.io/reverse?lat=${near.first}&lon=${near.second}&radius=$km&limit=40&lang=en" + tags(kind.tags), true)
+                .map { named(it, kind) }.distinctBy { Rank.plain(it.name) to it.address }.sortedBy { Rank.km(near, it) }.take(20)
+            var r = within(5)
+            if (r.size < 5) r = within(50)
+            Found(r, if (r.isEmpty()) "No ${kind.label.lowercase()} found within 30 miles." else note, near)
+        } catch (_: Exception) { Found(emptyList(), OFFLINE) }
+    }
+
+    private const val OFFLINE = "Couldn't look that up. Check your connection."
+    private val TOWNS = listOf("place", "boundary:administrative")
+
+    /** Stations are listed under the town's name alone, which would look odd in a day's plans. */
+    private fun named(p: Place, k: Kind) = when {
+        k == Kind.TRAIN && !p.name.contains("station", true) -> p.copy(name = "${p.name} station")
+        else -> p
+    }
+
+    private fun tags(t: List<String>) = t.joinToString("") { "&osm_tag=${enc(it)}" }
+
+    /** The same search, but only in the chosen country. */
+    private fun home(q: String, country: String?, tags: List<String> = emptyList()) =
+        if (country == null) emptyList() else photon(q, null, tags, country)
 
     /** Google's suggestions need a second request for the full address and position. */
     fun resolve(ctx: Context, p: Place, session: String): Place {
@@ -89,12 +140,13 @@ object Places {
 
     /** Tries a key out. Returns null if it works, or what Google said. */
     fun testKey(key: String): String? = try {
-        google(key, "Tower Bridge London", null, newSession())
+        google(key, "Tower Bridge London", null, newSession(), null, false)
         null
     } catch (e: Refused) { e.message } catch (_: Exception) { "no connection" }
 
-    private fun google(key: String, q: String, near: Pair<Double, Double>?, session: String): List<Place> {
+    private fun google(key: String, q: String, near: Pair<Double, Double>?, session: String, country: String?, only: Boolean): List<Place> {
         val body = JSONObject().put("input", q).put("sessionToken", session)
+        if (country != null) if (only) body.put("includedRegionCodes", JSONArray(listOf(country))) else body.put("regionCode", country)
         if (near != null) body.put("locationBias", JSONObject().put("circle", JSONObject()
             .put("center", JSONObject().put("latitude", near.first).put("longitude", near.second)).put("radius", 50000.0)))
         val list = JSONObject(post("https://places.googleapis.com/v1/places:autocomplete", body.toString(),
@@ -107,29 +159,46 @@ object Places {
         }
     }
 
-    private fun photon(q: String, near: Pair<Double, Double>?): List<Place> {
-        var url = "https://photon.komoot.io/api/?q=${enc(q)}&limit=15&lang=en"
-        if (near != null) url += "&lat=${near.first}&lon=${near.second}"
-        val list = JSONObject(get(url)).getJSONArray("features")
+    private fun googleNearby(key: String, kind: Kind, near: Pair<Double, Double>): List<Place> {
+        val body = JSONObject().put("includedTypes", JSONArray(kind.google)).put("maxResultCount", 20).put("rankPreference", "DISTANCE")
+            .put("locationRestriction", JSONObject().put("circle", JSONObject()
+                .put("center", JSONObject().put("latitude", near.first).put("longitude", near.second)).put("radius", 50000.0)))
+        val list = JSONObject(post("https://places.googleapis.com/v1/places:searchNearby", body.toString(), mapOf("X-Goog-Api-Key" to key,
+            "X-Goog-FieldMask" to "places.id,places.displayName,places.formattedAddress,places.location"))).optJSONArray("places") ?: JSONArray()
         return (0 until list.length()).map { i ->
+            val o = list.getJSONObject(i)
+            val loc = o.getJSONObject("location")
+            Place(o.optJSONObject("displayName")?.optString("text") ?: "", o.optString("formattedAddress"),
+                loc.getDouble("latitude"), loc.getDouble("longitude"), o.getString("id"))
+        }
+    }
+
+    private fun photon(q: String, near: Pair<Double, Double>?, tags: List<String> = emptyList(), country: String? = null): List<Place> {
+        var url = "https://photon.komoot.io/api/?q=${enc(q)}&limit=15&lang=en" + tags(tags)
+        if (near != null) url += "&lat=${near.first}&lon=${near.second}"
+        if (country != null) url += "&countrycode=${country.uppercase()}"
+        return photonList(url, false)
+    }
+
+    /** [strict] leaves out anything without a name of its own, such as an unnamed car park. */
+    private fun photonList(url: String, strict: Boolean): List<Place> {
+        val list = JSONObject(get(url)).getJSONArray("features")
+        return (0 until list.length()).mapNotNull { i ->
             val f = list.getJSONObject(i)
             val c = f.getJSONObject("geometry").getJSONArray("coordinates")
             val p = f.getJSONObject("properties")
+            if (p.optString("osm_value") in setOf("vacant", "disused", "construction")) return@mapNotNull null
+            if (strict && p.optString("name").isEmpty()) return@mapNotNull null
             val street = listOf(p.optString("housenumber"), p.optString("street")).filter { it.isNotEmpty() }.joinToString(" ")
             val town = listOf("city", "town", "village", "county").map { p.optString(it) }.firstOrNull { it.isNotEmpty() } ?: ""
             val name = p.optString("name").ifEmpty { street.ifEmpty { town } }
-            val rest = listOf(street, if (street.isEmpty()) p.optString("district") else "", town, p.optString("postcode"), p.optString("country"))
+            // A town's own entry has no street, so its county or state tells two of the same name apart
+            val area = if (street.isEmpty()) listOf("county", "state").map { p.optString(it) }.firstOrNull { it.isNotEmpty() && it != name } ?: "" else ""
+            val rest = listOf(street, if (street.isEmpty()) p.optString("district") else "", town, area, p.optString("postcode"), p.optString("country"))
                 .filter { it.isNotEmpty() && it != name }.distinct()
-            Place(name, rest.joinToString(", "), c.getDouble(1), c.getDouble(0))
-        }.filter { it.name.isNotEmpty() }.distinctBy { it.name to it.address }
-            // Places around the trip come before better-known ones on another continent
-            .sortedBy { near != null && distance(near, it) > 80 }.take(6)
-    }
-
-    /** Rough distance in km, good enough to tell "in town" from "far away". */
-    private fun distance(a: Pair<Double, Double>, p: Place): Double {
-        val x = Math.toRadians(p.lon!! - a.second) * cos(Math.toRadians((p.lat!! + a.first) / 2))
-        return 6371 * Math.hypot(x, Math.toRadians(p.lat - a.first))
+            if (name.isEmpty()) null
+            else Place(name, rest.joinToString(", "), c.getDouble(1), c.getDouble(0), country = p.optString("countrycode").lowercase().ifEmpty { null })
+        }
     }
 
     @Suppress("DEPRECATION")

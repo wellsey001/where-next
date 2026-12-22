@@ -9,6 +9,9 @@ adb shell setprop persist.sys.timezone Europe/London
 adb shell settings put global auto_time 0
 adb shell settings put system time_12_24 24
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
+adb shell pm grant $PKG android.permission.ACCESS_COARSE_LOCATION
+adb shell pm grant $PKG android.permission.ACCESS_FINE_LOCATION
+adb emu geo fix -1.5478 53.7965   # central Leeds
 
 dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/ui.xml" >/dev/null 2>&1; }
 tap() { # taps the last thing whose text or description matches
@@ -64,6 +67,27 @@ adb shell cmd statusbar collapse
 adb shell cmd uimode night yes
 adb shell am start -n $PKG/.MainActivity; shot 16-dark 3
 adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity; shot 17-after-restart 3
+
+adb shell cmd uimode night no; sleep 2
+# Lookup: country first, near me, kinds of place
+adb shell am start -n $PKG/.MainActivity; sleep 2
+tap "Settings"; adb shell input swipe 540 1600 540 900; sleep 1; tap "Country to suggest first"; shot 20-countries 1
+tap "United Kingdom"; shot 21-uk 1
+adb shell input keyevent KEYCODE_BACK; sleep 1
+look() { adb emu geo fix -1.5478 53.7965 >/dev/null; tap "Add a plan"; sleep 2; }
+back() { adb shell input keyevent KEYCODE_BACK; sleep 1; adb shell input keyevent KEYCODE_BACK; sleep 1; tap "LEAVE"; }
+look; tap "Pubs"; shot 22-pubs-lisbon 5
+tap "Near me"; shot 23-pubs-me 8
+tap "Train stations"; shot 24-trains-me 5
+tap "Shops"; shot 25-shops-me 5
+tap "Attractions"; shot 26-see-me 5
+tap "Search for a place"; adb shell input text "leeds%strain%sstation"; sleep 5; adb shell input keyevent KEYCODE_BACK; shot 27-leeds-station 1
+tap "Leeds station"; shot 28-picked 5
+tap "Change place"; tap "Search for a place"; adb shell input text "pubs%sin%syork"; sleep 6; adb shell input keyevent KEYCODE_BACK; shot 29-pubs-york 1
+tap "pubs in york"; adb shell input keycombination 113 29; adb shell input keyevent KEYCODE_DEL; adb shell input text "tesco"; sleep 5; adb shell input keyevent KEYCODE_BACK; shot 30-tesco 1
+back
+adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity; sleep 3
+tap "Lisbon. Switch trip"; tap "NEW TRIP"; tap "Town, city or country"; adb shell input text "Boston"; sleep 5; adb shell input keyevent KEYCODE_BACK; shot 31-boston 1
 
 adb logcat -d -b crash > "$OUT/crash.txt"
 if [ -s $OUT/crash.txt ]; then echo "=== CRASH ==="; cat $OUT/crash.txt; else echo "No crashes"; fi

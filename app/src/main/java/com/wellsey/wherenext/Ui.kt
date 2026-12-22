@@ -301,33 +301,62 @@ class MapCard(ctx: Context) : FrameLayout(ctx) {
     }
 }
 
-/** Type a place, see matches underneath, tap one. */
+/** A small button that can be switched on, in a row of others. */
+fun Context.chip(s: String, on: Boolean, onClick: () -> Unit) = label(s, 15f, if (on) Pal.onAccent else Pal.text, Font.BOLD, 1).apply {
+    background = rounded(if (on) Pal.accent else Pal.field, dp(10))
+    gravity = Gravity.CENTER
+    minHeight = dp(44)
+    pad(14, 4, 14, 4)
+    isSelected = on
+    press(dp(10), light = on || Pal.dark, onClick)
+}
+
+/**
+ * Type a place, see matches underneath, tap one. For plans it also has buttons for kinds of place, and a choice
+ * of looking near you or near the trip. [trip] is the trip's name and position, or null when picking a destination.
+ */
 class PlaceSearch(
     private val a: Activity,
     hint: String,
-    private val near: () -> Pair<Double, Double>?,
+    private val towns: Boolean,
+    private val trip: Pair<String, Pair<Double, Double>?>?,
+    private val askLocation: () -> Unit,
     private val onPick: (Place) -> Unit,
 ) : LinearLayout(a) {
     val input = a.field(hint)
+    private val nearRow = a.hbox()
+    private val kinds = a.hbox()
     private val results = a.vbox()
-    private val note = a.label("", 14f, Pal.sub).apply { pad(4, 8, 4, 0); visibility = GONE }
+    private val note = a.label("", 15f, Pal.sub).apply { pad(4, 10, 4, 0); visibility = GONE }
     private var round = 0
     private var session = Places.newSession()
     private val run = Runnable { search() }
+
+    private var me: Pair<Double, Double>? = null
+    private var finding = false
+    private var useMe = trip?.second == null
+    private var kind: Kind? = null
 
     init {
         orientation = VERTICAL
         input.setSingleLine()
         addView(input, lp(MATCH, WRAP))
+        if (!towns) {
+            fun strip(row: LinearLayout) = android.widget.HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(row) }
+            addView(strip(kinds), lp(MATCH, WRAP).top(a.dp(8)))
+            addView(strip(nearRow), lp(MATCH, WRAP).top(a.dp(8)))
+            drawChips()
+            locate(false)
+        }
         addView(note)
         addView(results)
         input.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, af: Int) {}
             override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
             override fun afterTextChanged(s: android.text.Editable?) {
-                round++
-                removeCallbacks(run)
-                if ((s?.trim()?.length ?: 0) < 3) { results.removeAllViews(); say(null) } else postDelayed(run, 400)
+                if (s.isNullOrEmpty() && kind != null) return
+                if (kind != null) { kind = null; drawChips() }
+                again()
             }
         })
     }
@@ -344,29 +373,83 @@ class PlaceSearch(
 
     private fun say(s: String?) { note.text = s ?: ""; note.visibility = if (s == null) GONE else VISIBLE }
 
+    private fun centre() = if (useMe) me else trip?.second
+
+    private fun again() {
+        round++
+        removeCallbacks(run)
+        if (kind == null && typed.length < 3) { results.removeAllViews(); say(null) } else postDelayed(run, if (kind != null) 0 else 400)
+    }
+
+    private fun drawChips() {
+        kinds.removeAllViews()
+        for (k in Kind.entries.filter { it.button }) kinds.addView(a.chip(k.label, k == kind) {
+            kind = if (kind == k) null else k
+            input.setText("")
+            a.hideKeyboard()
+            results.removeAllViews()
+            drawChips()
+            again()
+        }, lp(WRAP, WRAP).apply { marginEnd = a.dp(8) })
+        nearRow.removeAllViews()
+        nearRow.addView(a.chip("Near me", useMe && Here.allowed(a)) {
+            useMe = true
+            drawChips()
+            if (Here.allowed(a)) locate(true) else askLocation()
+        }, lp(WRAP, WRAP).apply { marginEnd = a.dp(8) })
+        if (trip?.second != null) nearRow.addView(a.chip("Near ${trip.first}", !useMe) { useMe = false; drawChips(); again() })
+    }
+
+    /** Finds the phone. If you're already where the trip is, "near me" becomes the usual choice. */
+    fun locate(chosen: Boolean) {
+        if (!Here.allowed(a)) { drawChips(); if (chosen) say("Location is off for this app. You can allow it in Settings."); return }
+        if (me != null) { if (chosen) again(); return }
+        if (finding) return
+        finding = true
+        if (chosen) say("Finding where you are…")
+        Here.find(a.applicationContext) { found ->
+            finding = false
+            me = found
+            val at = trip?.second
+            if (!chosen && found != null && at != null && Rank.km(found, at.first, at.second) <= Rank.NEAR) useMe = true
+            drawChips()
+            if (chosen && found == null) say("Couldn't find where you are. Check location is on for your phone.")
+            else if (useMe || chosen) again()
+        }
+    }
+
     private fun search() {
+        // Wait for the phone's position rather than searching in the wrong place; finding it starts this again
+        if (useMe && me == null && finding) return say("Finding where you are…")
         val mine = ++round
         val q = typed
-        val centre = near()
+        val k = kind
+        val from = centre()
+        val mineIsMe = useMe
         if (results.childCount == 0) say("Looking…")
         Thread {
-            val found = Places.search(a.applicationContext, q, centre, session)
+            val app = a.applicationContext
+            val found = if (k != null) Places.nearby(app, k, from) else Places.search(app, q, from, session, towns)
             post {
                 if (mine != round) return@post
                 say(found.note)
                 results.removeAllViews()
-                for (p in found.places) results.addView(row(p), lp(MATCH, WRAP).top(a.dp(6)))
+                for (p in found.places) results.addView(row(p, found.from, mineIsMe && found.from == from), lp(MATCH, WRAP).top(a.dp(6)))
             }
         }.start()
     }
 
-    private fun row(p: Place) = a.vbox().apply {
+    private fun row(p: Place, from: Pair<Double, Double>?, isMe: Boolean) = a.vbox().apply {
         background = rounded(Pal.card, a.dp(10))
         minimumHeight = a.dp(52)
         gravity = Gravity.CENTER_VERTICAL
         pad(14, 9, 14, 9)
-        addView(a.label(p.name, 17f, font = Font.BOLD, lines = 1))
+        addView(a.label(p.name, 17f, font = Font.BOLD, lines = 2))
         if (p.address.isNotBlank()) addView(a.label(p.address, 14f, Pal.sub, lines = 2))
+        if (isMe && from != null && p.lat != null) {
+            val km = Rank.km(from, p)
+            if (km < 500) addView(a.label("${Rank.distance(km, Here.miles(a))} away", 14f, Pal.accent, Font.BOLD, 1))
+        }
         press(a.dp(10)) {
             val mine = ++round
             a.hideKeyboard()

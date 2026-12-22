@@ -6,6 +6,8 @@ A trip planner for people who forget things. Add each place with its date and ti
 
 - One day at a time, with a summary at the top and the next place on a big sign
 - Look up a place as you type and its address is filled in
+- Find the nearest train stations, pubs, restaurants, shops, attractions and more, near you or near your trip
+- Choose which country is suggested first
 - **Directions** opens Google Maps with the route from where you are
 - Share a place from Google Maps straight into a trip
 - A morning summary, and an alert before each plan

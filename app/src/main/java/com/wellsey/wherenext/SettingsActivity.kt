@@ -49,6 +49,20 @@ class SettingsActivity : Activity() {
         }
 
         body.addView(heading("Place lookup"))
+        val home = Here.home(this)?.let(Here::name)
+        val auto = "Automatic" + (home?.let { " ($it)" } ?: "")
+        row("Country to suggest first", when (val c = prefs.country) { "" -> auto; Here.NONE -> "No preference"; else -> Here.name(c) }) {
+            val rest = java.util.Locale.getISOCountries().map { it.lowercase() }.filter { it != "gb" }.sortedBy(Here::name)
+            val codes = listOf("", Here.NONE, "gb") + rest
+            pickOne("Suggest places in", codes.map { if (it == "") auto else if (it == Here.NONE) "No preference" else Here.name(it) },
+                codes.indexOf(prefs.country)) { prefs.country = codes[it]; draw() }
+        }
+        val located = Here.allowed(this)
+        row("Your location", if (located) "On. Used to suggest places near you." else "Off. Tap to suggest places near you.") {
+            if (located || prefs.askedLocation && !shouldShowRequestPermissionRationale(Here.WANTED[1])) startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            else { prefs.askedLocation = true; requestPermissions(Here.WANTED, 1) }
+        }
         row("Google key", if (prefs.googleKey.isEmpty()) "Not set. Places come from OpenStreetMap." else "Set. Places come from Google.") { keyDialog() }
 
         body.addView(heading("App"))

@@ -82,11 +82,21 @@ class StopActivity : Activity() {
     private fun showSearch(text: String) {
         place = null; name = null; address = null
         where.removeAllViews()
-        val ps = PlaceSearch(this, "Search for a place", { trip.centre() }) { link = null; changed = true; showPlace(it) }
+        val ps = PlaceSearch(this, "Search for a place", false, trip.name to trip.centre(), { requestPermissions(Here.WANTED, 1) }) { link = null; changed = true; showPlace(it) }
         search = ps
         where.addView(ps)
         if (text.isNotEmpty()) ps.input.setText(text)
         else if (old == null) { ps.input.requestFocus() }
+        // Ask once, the first time there's a place to look for
+        if (!Here.allowed(this) && !Prefs(this).askedLocation) {
+            Prefs(this).askedLocation = true
+            requestPermissions(Here.WANTED, 2)
+        }
+    }
+
+    override fun onRequestPermissionsResult(code: Int, asked: Array<out String>, given: IntArray) {
+        super.onRequestPermissionsResult(code, asked, given)
+        search?.locate(code == 1)
     }
 
     private fun showPlace(p: Place) {
@@ -129,6 +139,8 @@ class StopActivity : Activity() {
                 trip = trips[it]
                 if (date !in trip) date = trip.start
                 drawWhen()
+                // Look near the new trip, keeping what was typed
+                search?.let { s -> showSearch(s.typed) }
             }
         }, lp(MATCH, WRAP).top(dp(10)))
     }

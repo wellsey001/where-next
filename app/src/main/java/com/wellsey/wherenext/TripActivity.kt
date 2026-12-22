@@ -29,7 +29,7 @@ class TripActivity : Activity() {
         val b = page.body
 
         b.addView(heading("Where are you going?"))
-        search = PlaceSearch(this, "Town, city or country", { null }) { p ->
+        search = PlaceSearch(this, "Town, city or country", true, null, {}) { p ->
             place = p
             changed = true
             // Setting the text starts another lookup, so stop that one
