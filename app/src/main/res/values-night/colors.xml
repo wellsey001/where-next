@@ -1,0 +1,8 @@
+<resources>
+    <color name="bg">#0E1512</color>
+    <color name="w_card">#19231E</color>
+    <color name="w_text">#ECF3EF</color>
+    <color name="w_sub">#A6B8AF</color>
+    <color name="w_accent">#5FD39B</color>
+    <color name="w_on_accent">#07150E</color>
+</resources>
