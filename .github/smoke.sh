@@ -14,13 +14,23 @@ adb shell pm grant $PKG android.permission.ACCESS_FINE_LOCATION
 adb emu geo fix -1.5478 53.7965   # central Leeds
 
 dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/ui.xml" >/dev/null 2>&1; }
-tap() { # taps the last thing whose text or description matches
-  dump
-  if grep -q "isn't responding" "$OUT/ui.xml"; then adb shell input keyevent KEYCODE_ENTER; sleep 2; dump; fi
-  b=$(grep -oE "(text|content-desc)=\"$1\"[^>]*bounds=\"[^\"]*\"" "$OUT/ui.xml" | tail -1 | sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]"/\1 \2 \3 \4/')
-  if [ -n "$b" ]; then set -- $b; adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); sleep 2; else echo "MISSING on screen: $1"; fi
+find_it() { grep -oE "(text|content-desc)=\"$1\"[^>]*bounds=\"[^\"]*\"" "$OUT/ui.xml" | tail -1 | sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]"/\1 \2 \3 \4/'; }
+press() { adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); sleep 2; }
+calm() { # the emulator's own home screen sometimes freezes over the app
+  for _ in 1 2 3 4; do
+    dump; grep -q "isn&apos;t responding\|isn't responding" "$OUT/ui.xml" || return
+    b=$(find_it "Wait"); [ -n "$b" ] && press $b; sleep 4
+  done
 }
-shot() { sleep "${2:-2}"; adb exec-out screencap -p > "$OUT/$1.png"; }
+tap() { # taps the last thing whose text or description matches, waiting a little for it to appear
+  for _ in 1 2 3; do
+    calm; b=$(find_it "$1")
+    if [ -n "$b" ]; then press $b; return; fi
+    sleep 2
+  done
+  echo "MISSING on screen: $1"
+}
+shot() { sleep "${2:-2}"; calm; adb exec-out screencap -p > "$OUT/$1.png"; }
 plan() { # search text, a pattern for the result to pick
   tap "Add a plan"; adb shell input text "$1"; sleep 5
 }
