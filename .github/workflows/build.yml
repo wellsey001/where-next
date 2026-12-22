@@ -3,6 +3,8 @@ name: Build APK
 on:
   push:
     branches: [main]
+    # Changes to the emulator test don't need a new version of the app
+    paths-ignore: ['.github/smoke.sh', '.github/workflows/smoke.yml', '**.md']
   workflow_dispatch:
 
 permissions:
