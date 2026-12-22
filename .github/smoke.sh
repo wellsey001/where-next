@@ -33,7 +33,7 @@ tap "Lisbon"; shot 03-trip 3
 tap "Save trip"; shot 04-no-plans 2
 
 plan "Belem%sTower"; shot 05-lookup 1
-tap "Bel[eé]m Tower"; shot 06-picked 6
+tap "Tower of Bel[^\"]*"; shot 06-picked 6
 tap "Time, Set a time"; tap "OK"; shot 07-timed 1
 tap "Save plan"; shot 08-one-plan 2
 plan "Time%sOut%sMarket"; tap "Time Out Market[^\"]*"; sleep 3; tap "Save plan"
@@ -45,10 +45,14 @@ shot 09-shared 2
 tap "Save plan"; shot 10-day 2
 tap "Mark Time Out Market[^\"]* as done"; shot 11-done 1
 tap "Whole trip"; shot 12-whole 1
-tap "Directions"; shot 13-directions 6
+tap "Directions"; sleep 6; tap "SKIP"; shot 13-directions 8
 adb shell dumpsys activity activities | grep -m3 -iE "topResumed|mResumed" | tee $OUT/directions.txt
 adb shell am start -n $PKG/.MainActivity; sleep 2
 tap "Settings"; shot 14-settings 1
+adb shell input swipe 540 1600 540 600; sleep 1
+tap "Add the widget"; shot 14b-widget-ask 3
+tap "Add to home screen"; adb shell input keyevent KEYCODE_HOME; shot 14c-widget 3
+adb shell am start -n $PKG/.MainActivity; sleep 2; tap "Settings"
 adb shell input keyevent KEYCODE_BACK
 
 # The plan is at 10:00 with a one-hour alert, so 09:00 should notify

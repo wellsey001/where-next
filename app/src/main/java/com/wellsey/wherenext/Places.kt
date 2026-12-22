@@ -108,7 +108,7 @@ object Places {
     }
 
     private fun photon(q: String, near: Pair<Double, Double>?): List<Place> {
-        var url = "https://photon.komoot.io/api/?q=${enc(q)}&limit=6&lang=en"
+        var url = "https://photon.komoot.io/api/?q=${enc(q)}&limit=15&lang=en"
         if (near != null) url += "&lat=${near.first}&lon=${near.second}"
         val list = JSONObject(get(url)).getJSONArray("features")
         return (0 until list.length()).map { i ->
@@ -122,6 +122,14 @@ object Places {
                 .filter { it.isNotEmpty() && it != name }.distinct()
             Place(name, rest.joinToString(", "), c.getDouble(1), c.getDouble(0))
         }.filter { it.name.isNotEmpty() }.distinctBy { it.name to it.address }
+            // Places around the trip come before better-known ones on another continent
+            .sortedBy { near != null && distance(near, it) > 80 }.take(6)
+    }
+
+    /** Rough distance in km, good enough to tell "in town" from "far away". */
+    private fun distance(a: Pair<Double, Double>, p: Place): Double {
+        val x = Math.toRadians(p.lon!! - a.second) * cos(Math.toRadians((p.lat!! + a.first) / 2))
+        return 6371 * Math.hypot(x, Math.toRadians(p.lat - a.first))
     }
 
     @Suppress("DEPRECATION")

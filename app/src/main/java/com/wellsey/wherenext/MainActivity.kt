@@ -143,7 +143,7 @@ class MainActivity : Activity() {
                 addView(label(t.name, 24f, font = Font.HEAVY, lines = 1), lp(WRAP, WRAP, 0f).apply { weight = 0f })
                 addView(Icon(context, Icon.Kind.DOWN, Pal.sub), lp(dp(22), dp(22)).apply { marginStart = dp(4) })
             })
-            addView(label("${Plan.range(t.start, t.end)} · ${Plan.status(t, today)}", 14f, Pal.sub, lines = 1))
+            addView(label("${Plan.range(t.start, t.end)}, ${Plan.status(t, today).replaceFirstChar { it.lowercase() }}", 14f, Pal.sub, lines = 1))
             contentDescription = "${t.name}. Switch trip"
             press(dp(8)) { pickTrip() }
             pad(4, 4, 4, 4)
@@ -176,8 +176,8 @@ class MainActivity : Activity() {
                 minimumWidth = dp(54)
                 minimumHeight = dp(60)
                 pad(8, 5, 8, 5)
-                addView(label(top, 13f, if (on) fore else Pal.sub, lines = 1))
-                addView(label(big, 20f, fore, Font.BOLD, 1))
+                addView(label(top, 13f, if (on) fore else Pal.sub, lines = 1).apply { gravity = Gravity.CENTER })
+                addView(label(big, 20f, fore, Font.BOLD, 1).apply { gravity = Gravity.CENTER })
                 addView(View(context).apply { background = rounded(if (isToday) Pal.yellow else 0, dp(2)) }, lp(dp(24), dp(4)))
                 contentDescription = say
                 isSelected = on
@@ -220,9 +220,6 @@ class MainActivity : Activity() {
         body.addView(label(under, 14f, Pal.sub).apply { pad(2, 0, 0, 0) })
         body.addView(label(Plan.summary(stops) { clock(this, it) }, 17f).apply { pad(2, 6, 0, 4) })
         for (s in stops) body.addView(card(t, s), lp(MATCH, WRAP).top(dp(8)))
-        if (stops.isEmpty() && day != null) {
-            body.addView(quiet("Add something for this day", Icon.Kind.PLUS, true) { addPlan(t, d) }, lp(MATCH, WRAP).top(dp(8)))
-        }
     }
 
     private fun card(t: Trip, s: Stop) = vbox().apply {

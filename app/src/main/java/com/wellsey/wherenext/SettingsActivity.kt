@@ -52,6 +52,10 @@ class SettingsActivity : Activity() {
         row("Google key", if (prefs.googleKey.isEmpty()) "Not set. Places come from OpenStreetMap." else "Set. Places come from Google.") { keyDialog() }
 
         body.addView(heading("App"))
+        val widgets = getSystemService(android.appwidget.AppWidgetManager::class.java)
+        if (widgets.isRequestPinAppWidgetSupported) row("Add the widget", "Today's plans on your home screen") {
+            widgets.requestPinAppWidget(android.content.ComponentName(this, TodayWidget::class.java), null, null)
+        }
         switch("Opening animation", "Plays when you open the app", Opening.isOn(this)) { Opening.setOn(this, it) }
         val v = packageManager.getPackageInfo(packageName, 0).versionName
         body.addView(label("Where Next? $v", 13f, Pal.sub).apply { gravity = Gravity.CENTER; pad(0, 24, 0, 0) }, lp(MATCH, WRAP))
