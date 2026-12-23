@@ -71,6 +71,7 @@ class SettingsActivity : Activity() {
             widgets.requestPinAppWidget(android.content.ComponentName(this, TodayWidget::class.java), null, null)
         }
         switch("Opening animation", "Plays when you open the app", Opening.isOn(this)) { Opening.setOn(this, it) }
+        row("Seasonal looks", Seasonal.mode(this).label + " · " + Seasonal.BLURB) { Seasonal.choose(this) { draw() } }
         val v = packageManager.getPackageInfo(packageName, 0).versionName
         body.addView(label("Where Next? $v", 13f, Pal.sub).apply { gravity = Gravity.CENTER; pad(0, 24, 0, 0) }, lp(MATCH, WRAP))
     }

@@ -106,4 +106,9 @@ class TripActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() = leave()
+
+    override fun onResume() {
+        super.onResume()
+        Seasonal.attach(this, if (Pal.dark) android.graphics.Color.WHITE else 0xFF8DB8E8.toInt())
+    }
 }

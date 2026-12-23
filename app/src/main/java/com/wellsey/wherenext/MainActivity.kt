@@ -79,6 +79,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        Seasonal.attach(this, if (Pal.dark) android.graphics.Color.WHITE else 0xFF8DB8E8.toInt())
         // Left open overnight, "today" should move on by itself
         val t = Store.trip(this, tripId)
         val seen = shownOn
