@@ -202,8 +202,9 @@ class MainActivity : Activity() {
 
     /** Where you're staying, packing, the day's route, sharing and bringing plans in. */
     private fun tools(t: Trip, today: LocalDate): View {
-        val row = hbox().apply { pad(0, 4, 0, 4) }
-        fun add(v: View) = row.addView(v, lp(WRAP, WRAP).apply { marginEnd = dp(8) })
+        // Wraps onto a second line, so nothing is hidden off the side
+        val row = FlowRow(this).apply { pad(0, 4, 0, 4) }
+        fun add(v: View) = row.addView(v)
         t.base?.let { b ->
             add(quiet("Back to ${b.name.take(22)}", Icon.Kind.HOME, true) {
                 Places.go(this, Stop("base", today, null, b.name, b.address, b.lat, b.lon, b.googleId))
@@ -217,7 +218,7 @@ class MainActivity : Activity() {
         if (d != null && t.on(d).size > 1) add(quiet("Day route", Icon.Kind.MAP, true) { DayTools.route(this, t, d) })
         add(quiet("Share", Icon.Kind.SHARE, true) { DayTools.share(this, t, day) })
         add(quiet("Bring in plans", Icon.Kind.IMPORT, true) { Import.menu(this, t) { draw() } })
-        return HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }
+        return row
     }
 
     override fun onRequestPermissionsResult(code: Int, asked: Array<out String>, given: IntArray) {
