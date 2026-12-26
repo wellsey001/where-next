@@ -29,6 +29,10 @@ object Locate {
                 val hit = runCatching { Places.search(app, q, near, session, false).places }.getOrDefault(emptyList())
                     .firstOrNull()?.let { Places.resolve(app, it, session) } ?: continue
                 if (hit.lat == null || hit.lon == null) continue
+                // Only trust a match that shares a word with what was typed ("Louvre" → "Musée du Louvre")
+                val typed = Rank.plain(s.name).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 3 }.toSet()
+                val got = Rank.plain(hit.name + " " + hit.address).split(Regex("[^\\p{L}\\p{N}]+")).toSet()
+                if (typed.isNotEmpty() && typed.none { it in got } && s.address.isBlank()) continue
                 // Something far from the trip is probably a different place of the same name
                 if (near != null && Rank.km(near, hit.lat, hit.lon) > Rank.NEAR) continue
                 found[s.id] = hit
