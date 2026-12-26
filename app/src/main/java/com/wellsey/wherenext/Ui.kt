@@ -115,7 +115,7 @@ fun Context.quiet(s: String, icon: Icon.Kind? = null, small: Boolean = false, on
 
 /** Line icons on a 24-unit grid. */
 class Icon(ctx: Context, private val kind: Kind, private val color: Int) : View(ctx) {
-    enum class Kind { PLUS, BACK, GEAR, EDIT, ROUTE, DOWN, TICK, CLOSE, SEARCH }
+    enum class Kind { PLUS, BACK, GEAR, EDIT, ROUTE, DOWN, TICK, CLOSE, SEARCH, HOME, SHARE, BAG, TICKET, MAP, MORE, IMPORT, CLOUD }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -145,6 +145,17 @@ class Icon(ctx: Context, private val kind: Kind, private val color: Int) : View(
             Kind.EDIT -> { c.lines(4f, 20f, 5f, 15.5f, 16f, 4.5f, 19.5f, 8f, 8.5f, 19f, 4f, 20f); c.lines(13.5f, 7f, 17f, 10.5f) }
             // A right turn, like a junction sign
             Kind.ROUTE -> { c.lines(6f, 20f, 6f, 11f, 9f, 8f, 19f, 8f); c.lines(15f, 4f, 19f, 8f, 15f, 12f) }
+            Kind.HOME -> { c.lines(4f, 11f, 12f, 4f, 20f, 11f); c.lines(6.5f, 9.5f, 6.5f, 20f, 17.5f, 20f, 17.5f, 9.5f); c.lines(10f, 20f, 10f, 14f, 14f, 14f, 14f, 20f) }
+            Kind.SHARE -> { c.drawCircle(6f, 12f, 2.6f, paint); c.drawCircle(18f, 6f, 2.6f, paint); c.drawCircle(18f, 18f, 2.6f, paint)
+                c.lines(8.3f, 10.8f, 15.7f, 7.2f); c.lines(8.3f, 13.2f, 15.7f, 16.8f) }
+            Kind.BAG -> { c.drawRoundRect(4f, 8f, 20f, 20f, 2.5f, 2.5f, paint); c.lines(9f, 8f, 9f, 5f, 15f, 5f, 15f, 8f); c.lines(4f, 13f, 20f, 13f) }
+            Kind.TICKET -> { c.lines(4f, 7f, 20f, 7f, 20f, 10f); c.lines(20f, 14f, 20f, 17f, 4f, 17f, 4f, 14f); c.lines(4f, 10f, 4f, 7f)
+                c.drawArc(2f, 10f, 6f, 14f, -90f, 180f, false, paint); c.drawArc(18f, 10f, 22f, 14f, 90f, 180f, false, paint); c.lines(14f, 7.5f, 14f, 16.5f) }
+            Kind.MAP -> { c.lines(4f, 6f, 9f, 4f, 15f, 6f, 20f, 4f, 20f, 18f, 15f, 20f, 9f, 18f, 4f, 20f, 4f, 6f); c.lines(9f, 4f, 9f, 18f); c.lines(15f, 6f, 15f, 20f) }
+            Kind.MORE -> { paint.style = Paint.Style.FILL; for (x in listOf(6f, 12f, 18f)) c.drawCircle(x, 12f, 1.8f, paint); paint.style = Paint.Style.STROKE }
+            Kind.IMPORT -> { c.lines(12f, 4f, 12f, 15f); c.lines(7.5f, 10.5f, 12f, 15f, 16.5f, 10.5f); c.lines(4f, 15f, 4f, 20f, 20f, 20f, 20f, 15f) }
+            Kind.CLOUD -> { c.drawArc(4f, 9f, 12f, 17f, 90f, 180f, false, paint); c.drawArc(8f, 5f, 17f, 14f, 180f, 160f, false, paint)
+                c.drawArc(13f, 9f, 21f, 17f, -90f, 180f, false, paint); c.lines(8f, 17f, 17f, 17f) }
             Kind.GEAR -> {
                 for (y in listOf(7f to 15f, 17f to 9f)) {
                     c.lines(4f, y.first, y.second - 2.6f, y.first)

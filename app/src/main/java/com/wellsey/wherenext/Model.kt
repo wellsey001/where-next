@@ -6,6 +6,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import kotlin.math.ceil
 
 // Nothing in this file touches Android, so the rules about days, order and reminders can be tested on their own.
 
@@ -26,9 +27,38 @@ data class Stop(
     /** Minutes before to alert. [ALERT_DEFAULT] follows the app's setting, [ALERT_NONE] is off. */
     val alert: Int = ALERT_DEFAULT,
     val done: Boolean = false,
+    /** Booking reference, shown on the sign. */
+    val ref: String = "",
+    /** Ticket pictures and PDFs, kept on the phone so they work offline. */
+    val tickets: List<Ticket> = emptyList(),
+    /** How long it takes to get here from the place before, once worked out. */
+    val travel: Travel? = null,
 ) {
     val at: LocalDateTime? get() = time?.let { date.atTime(it) }
+    val spot: Spot? get() = if (lat != null && lon != null) Spot(name, lat, lon) else null
 }
+
+/** A ticket saved in the app: [file] is its name in the tickets folder, [name] what it was called. */
+data class Ticket(val file: String, val name: String)
+
+/** A travel time worked out for one route ([key]), in whole minutes. [rough] if it's a guess rather than a real route. */
+data class Travel(val key: String, val minutes: Int, val rough: Boolean)
+
+/** A place with a position. */
+data class Spot(val name: String, val lat: Double, val lon: Double)
+
+/** Where you're staying on a trip. */
+data class Base(val name: String, val address: String = "", val lat: Double? = null, val lon: Double? = null, val googleId: String? = null) {
+    val spot: Spot? get() = if (lat != null && lon != null) Spot(name, lat, lon) else null
+}
+
+/** How you get around on a trip, for travel times. */
+enum class Mode(val label: String, val how: String) {
+    WALK("Walking", "walk"), TRANSIT("Public transport", "by public transport"), DRIVE("Driving", "drive"), BIKE("Cycling", "cycle")
+}
+
+/** One thing to pack. */
+data class Pack(val id: String, val text: String, val done: Boolean = false)
 
 const val ALERT_NONE = -1
 const val ALERT_DEFAULT = -2
@@ -42,6 +72,9 @@ data class Trip(
     val lat: Double? = null,
     val lon: Double? = null,
     val stops: List<Stop> = emptyList(),
+    val base: Base? = null,
+    val mode: Mode = Mode.WALK,
+    val packing: List<Pack> = emptyList(),
 ) {
     val length: Int get() = ChronoUnit.DAYS.between(start, end).toInt() + 1
     val days: List<LocalDate> get() = (0 until length).map { start.plusDays(it.toLong()) }
@@ -59,8 +92,10 @@ data class Trip(
     }
 }
 
-/** A reminder that has to go off at [at]. No [stop] means it's the morning summary. */
-data class Due(val at: LocalDateTime, val trip: Trip, val stop: Stop?)
+/** A reminder that has to go off at [at]. No [stop] means it's the morning summary or the packing reminder. */
+data class Due(val at: LocalDateTime, val trip: Trip, val stop: Stop?, val why: Why = if (stop == null) Why.SUMMARY else Why.PLAN)
+
+enum class Why { SUMMARY, PLAN, LEAVE, PACK }
 
 object Plan {
     /** How long after its start time a plan still counts as the next one. */
@@ -78,25 +113,123 @@ object Plan {
             ?: trips.filter { it.start.isAfter(today) }.minByOrNull { it.start }
             ?: trips.maxByOrNull { it.end }
 
-    /** Every reminder these trips need. [summary] is when the morning summary goes out, or null for off. */
-    fun reminders(trips: List<Trip>, summary: LocalTime?, defaultAlert: Int): List<Due> {
+    /**
+     * Every reminder these trips need. [summary] is when the morning summary goes out, or null for off.
+     * [leave] adds a "time to leave" alert where the travel time is known. [pack] is when, the evening before, to remind you to pack.
+     */
+    fun reminders(trips: List<Trip>, summary: LocalTime?, defaultAlert: Int, leave: Boolean = false, pack: LocalTime? = null): List<Due> {
         val out = ArrayList<Due>()
         for (t in trips) {
             if (summary != null) for (d in t.days) out += Due(d.atTime(summary), t, null)
+            if (pack != null && t.packing.any { !it.done }) out += Due(t.start.minusDays(1).atTime(pack), t, null, Why.PACK)
             for (s in t.stops) {
                 val minutes = if (s.alert == ALERT_DEFAULT) defaultAlert else s.alert
                 val at = s.at
                 if (at == null || s.done || minutes < 0) continue
-                out += Due(at.minusMinutes(minutes.toLong()), t, s)
+                val go = if (leave) leaveAt(t, s) else null
+                if (go != null) out += Due(go, t, s, Why.LEAVE)
+                val alert = at.minusMinutes(minutes.toLong())
+                // Two alerts within ten minutes of each other is one too many
+                if (go == null || Duration.between(alert, go).abs().toMinutes() >= 10) out += Due(alert, t, s)
             }
         }
         return out.sortedBy { it.at }
     }
 
+    // ---------------------------------------------------------------- getting between places
+
+    /** Spare minutes to allow when leaving. */
+    const val SPARE = 5L
+
+    /** Where you'll be coming from: the plan before on the same day, or where you're staying. */
+    fun from(t: Trip, s: Stop): Spot? {
+        val before = if (s.time == null) null else t.on(s.date).lastOrNull { it.id != s.id && it.time != null && it.time < s.time }
+        return if (before == null) t.base?.spot else before.spot
+    }
+
+    /** Names one route, so a saved travel time is only used while the route is the same. */
+    fun routeKey(mode: Mode, a: Spot, b: Spot) = "%s|%.4f,%.4f|%.4f,%.4f".format(java.util.Locale.ROOT, mode.name, a.lat, a.lon, b.lat, b.lon)
+
+    /** How long it takes to get to [s] from the place before: the real route if it's been worked out, otherwise a guess. */
+    fun travel(t: Trip, s: Stop): Travel? {
+        val a = from(t, s) ?: return null
+        val b = s.spot ?: return null
+        val key = routeKey(t.mode, a, b)
+        if (s.travel?.key == key) return s.travel
+        return Travel(key, guess(km(a, b), t.mode), true)
+    }
+
+    fun km(a: Spot, b: Spot) = Rank.km(a.lat to a.lon, b.lat, b.lon)
+
+    /** A rough travel time from the distance as the crow flies, rounded up to 5 minutes. */
+    fun guess(km: Double, mode: Mode): Int {
+        val road = km * 1.3
+        val mins = when (mode) {
+            Mode.WALK -> road / 4.8 * 60
+            Mode.BIKE -> road / 15 * 60
+            Mode.DRIVE -> road / 30 * 60 + 5
+            Mode.TRANSIT -> if (road < 1) road / 4.8 * 60 else road / 18 * 60 + 10
+        }
+        return (ceil(mins / 5) * 5).toInt().coerceAtLeast(5)
+    }
+
+    /** When to set off for [s], or null if there's nowhere known to set off from. */
+    fun leaveAt(t: Trip, s: Stop): LocalDateTime? {
+        val at = s.at ?: return null
+        val tr = travel(t, s) ?: return null
+        if (tr.minutes < 5) return null
+        return at.minusMinutes(tr.minutes + SPARE)
+    }
+
+    /** "25 min walk", "about 1 h 10 min by public transport". */
+    fun journey(tr: Travel, mode: Mode): String {
+        val m = tr.minutes
+        val time = if (m < 60) "$m min" else "${m / 60} h" + if (m % 60 > 0) " ${m % 60} min" else ""
+        return (if (tr.rough) "about " else "") + time + " " + mode.how
+    }
+
+    /** Too little time to get from the plan before to this one. */
+    data class Tight(val after: Stop, val gap: Int, val travel: Travel, val late: Boolean)
+
+    /** Less than [ROOM] minutes to spare once you've travelled, or no way to get there in time. */
+    fun tight(t: Trip, s: Stop): Tight? {
+        val time = s.time ?: return null
+        val before = t.on(s.date).lastOrNull { it.id != s.id && it.time != null && it.time < time } ?: return null
+        if (before.spot == null || s.spot == null) return null
+        val tr = travel(t, s) ?: return null
+        val gap = Duration.between(before.time, time).toMinutes().toInt()
+        return if (gap < tr.minutes + ROOM) Tight(before, gap, tr, gap < tr.minutes) else null
+    }
+
+    private const val ROOM = 15
+
+    // ---------------------------------------------------------------- sharing
+
+    /** A day's plans as plain text, for a message. */
+    fun dayText(t: Trip, d: LocalDate, clock: (LocalTime) -> String): String {
+        val stops = t.on(d)
+        val head = "${t.name}, ${d.format(LONG)} (day ${t.dayNumber(d)} of ${t.length})"
+        if (stops.isEmpty()) return "$head\nNothing planned."
+        return head + "\n" + stops.joinToString("\n") { s ->
+            (s.time?.let(clock) ?: "Any time") + "  " + s.name + if (s.address.isNotBlank()) "\n      " + s.address else ""
+        }
+    }
+
+    /** The whole trip as plain text. */
+    fun tripText(t: Trip, clock: (LocalTime) -> String): String {
+        val head = "${t.name}, ${range(t.start, t.end)}" + (t.base?.let { "\nStaying at ${it.name}" + if (it.address.isNotBlank()) ", ${it.address}" else "" } ?: "")
+        return head + t.days.filter { t.on(it).isNotEmpty() }.joinToString("") { d ->
+            "\n\n" + d.format(LONG) + "\n" + t.on(d).joinToString("\n") { s ->
+                (s.time?.let(clock) ?: "Any time") + "  " + s.name + if (s.address.isNotBlank()) ", " + s.address else ""
+            }
+        }
+    }
+
     /** Reminders that came due after [last], leaving out any that would be no use now (the phone was off, say). */
     fun due(all: List<Due>, last: LocalDateTime, now: LocalDateTime): List<Due> = all.filter { d ->
         d.at.isAfter(last) && !d.at.isAfter(now) &&
-            if (d.stop == null) d.at.toLocalDate() == now.toLocalDate() else d.stop.at!!.plusMinutes(GRACE).isAfter(now)
+            if (d.stop == null) d.at.toLocalDate() == now.toLocalDate()
+            else if (d.why == Why.LEAVE) d.stop.at!!.isAfter(now) else d.stop.at!!.plusMinutes(GRACE).isAfter(now)
     }
 
     fun nextAlarm(all: List<Due>, now: LocalDateTime): LocalDateTime? = all.firstOrNull { it.at.isAfter(now) }?.at

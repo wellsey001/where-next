@@ -51,14 +51,20 @@ class Alerts : BroadcastReceiver() {
 
         private fun all(ctx: Context): List<Due> {
             val p = Prefs(ctx)
-            return Plan.reminders(Store.trips(ctx), if (p.summaryOn) p.summaryTime else null, p.alert)
+            return Plan.reminders(Store.trips(ctx), if (p.summaryOn) p.summaryTime else null, p.alert, p.leaveOn,
+                if (p.packOn) java.time.LocalTime.of(19, 0) else null)
         }
 
         /** Shows what's due and sets the next alarm. */
         fun check(ctx: Context) {
             val now = LocalDateTime.now()
             val last = Instant.ofEpochMilli(Prefs(ctx).lastCheck).atZone(ZoneId.systemDefault()).toLocalDateTime()
-            for (d in Plan.due(all(ctx), last, now)) if (d.stop == null) morning(ctx, d.trip) else plan(ctx, d.trip, d.stop)
+            for (d in Plan.due(all(ctx), last, now)) when (d.why) {
+                Why.SUMMARY -> morning(ctx, d.trip)
+                Why.PACK -> pack(ctx, d.trip)
+                Why.LEAVE -> leave(ctx, d.trip, d.stop!!)
+                Why.PLAN -> plan(ctx, d.trip, d.stop!!)
+            }
             sync(ctx)
             TodayWidget.refresh(ctx)
         }
@@ -109,6 +115,37 @@ class Alerts : BroadcastReceiver() {
             if (s.notes.isNotBlank()) n.setStyle(Notification.BigTextStyle().bigText(
                 (listOf(Plan.until(s.at!!, LocalDateTime.now()).replaceFirstChar { it.uppercase() }) + more).joinToString("\n")))
             ctx.getSystemService(NotificationManager::class.java).notify(s.id, 1, n.build())
+        }
+
+        private fun leave(ctx: Context, trip: Trip, s: Stop) {
+            channels(ctx)
+            val tr = Plan.travel(trip, s) ?: return
+            val from = Plan.from(trip, s)
+            val n = builder(ctx, PLANS, trip, s.date, s.id.hashCode())
+                .setContentTitle("Time to leave for ${s.name}")
+                .setContentText("${Plan.journey(tr, trip.mode).replaceFirstChar { it.uppercase() }}" +
+                    (from?.let { " from ${it.name}" } ?: "") + ". Starts at ${clock(ctx, s.time!!)}.")
+                .setCategory(Notification.CATEGORY_EVENT)
+                .addAction(directions(ctx, s))
+            if (s.ref.isNotBlank()) n.setSubText("Booking ${s.ref}")
+            ctx.getSystemService(NotificationManager::class.java).notify(s.id, 1, n.build())
+        }
+
+        private fun pack(ctx: Context, trip: Trip) {
+            channels(ctx)
+            val left = trip.packing.filter { !it.done }
+            if (left.isEmpty()) return
+            val style = Notification.InboxStyle()
+            for (p in left.take(6)) style.addLine(p.text)
+            if (left.size > 6) style.setSummaryText("and ${left.size - 6} more")
+            val n = Notification.Builder(ctx, MORNING)
+                .setSmallIcon(R.drawable.ic_notify).setColor(0xFF00703C.toInt()).setAutoCancel(true)
+                .setContentTitle("Packing for ${trip.name}")
+                .setContentText(if (left.size == 1) "1 thing still to pack: ${left[0].text}" else "${left.size} things still to pack")
+                .setStyle(style)
+                .setContentIntent(PendingIntent.getActivity(ctx, trip.id.hashCode() + 7,
+                    Intent(ctx, PackingActivity::class.java).putExtra("trip", trip.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), FLAGS))
+            ctx.getSystemService(NotificationManager::class.java).notify(trip.id, 3, n.build())
         }
 
         private fun morning(ctx: Context, trip: Trip) {

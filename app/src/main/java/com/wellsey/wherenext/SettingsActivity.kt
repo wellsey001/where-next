@@ -44,6 +44,10 @@ class SettingsActivity : Activity() {
             val c = StopActivity.CHOICES
             pickOne("Alert before each plan", c.map(Plan::alertLabel), c.indexOf(prefs.alert)) { prefs.alert = c[it]; Alerts.sync(this); draw() }
         }
+        switch("Time to leave", "An alert when it's time to set off, using the travel time from your last plan or where you're staying", prefs.leaveOn) {
+            prefs.leaveOn = it; Alerts.sync(this)
+        }
+        switch("Packing reminder", "At 7pm the evening before a trip, if anything isn't packed", prefs.packOn) { prefs.packOn = it; Alerts.sync(this) }
         row("Reminders arriving late?", "Some phones pause apps to save battery. Tap for this app's settings, then allow background activity and auto launch.") {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
@@ -83,7 +87,7 @@ class SettingsActivity : Activity() {
         }
         val box = vbox().apply {
             pad(22, 6, 22, 0)
-            addView(label("Paste a Google Maps Platform key with Places API (New) turned on. Add Maps Static API too for Google's map pictures.", 15f)
+            addView(label("Paste a Google Maps Platform key with Places API (New) turned on. Add Maps Static API too for Google's map pictures, and Routes API for travel times by public transport.", 15f)
                 .apply { pad(0, 0, 0, 12) })
             addView(f, lp(MATCH, WRAP))
         }

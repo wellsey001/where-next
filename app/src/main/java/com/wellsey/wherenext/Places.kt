@@ -34,7 +34,7 @@ class Found(val places: List<Place>, val note: String? = null, val from: Pair<Do
 object Places {
     private const val UA = "WhereNext/1.0 (Android trip planner; github.com/wellsey001)"
 
-    private fun key(ctx: Context) = Prefs(ctx).googleKey.takeIf { it.isNotEmpty() }
+    fun key(ctx: Context) = Prefs(ctx).googleKey.takeIf { it.isNotEmpty() }
 
     /** Groups one lookup's keystrokes together, which is how Google prices them. */
     fun newSession(): String = UUID.randomUUID().toString()
@@ -281,9 +281,9 @@ object Places {
 
     // ---------------------------------------------------------------- web requests
 
-    private class Refused(m: String) : IOException(m)
+    class Refused(m: String) : IOException(m)
 
-    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+    fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     private fun <T> request(url: String, headers: kotlin.collections.Map<String, String>, body: String?, read: (HttpURLConnection) -> T): T {
         val c = URL(url).openConnection() as HttpURLConnection
@@ -312,8 +312,8 @@ object Places {
     private fun getBytes(url: String, headers: kotlin.collections.Map<String, String> = emptyMap()) =
         request(url, headers, null) { c -> c.inputStream.use { it.readBytes() } }
 
-    private fun get(url: String, headers: kotlin.collections.Map<String, String> = emptyMap()) = String(getBytes(url, headers))
+    fun get(url: String, headers: kotlin.collections.Map<String, String> = emptyMap()) = String(getBytes(url, headers))
 
-    private fun post(url: String, body: String, headers: kotlin.collections.Map<String, String>) =
+    fun post(url: String, body: String, headers: kotlin.collections.Map<String, String>) =
         request(url, headers, body) { c -> c.inputStream.use { String(it.readBytes()) } }
 }
