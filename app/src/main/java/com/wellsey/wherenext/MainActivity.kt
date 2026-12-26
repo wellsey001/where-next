@@ -30,7 +30,7 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private val minute = object : Runnable {
         override fun run() {
-            draw()
+            refresh()
             handler.postDelayed(this, 60_000 - System.currentTimeMillis() % 60_000 + 50)
         }
     }
@@ -44,6 +44,7 @@ class MainActivity : Activity() {
         } else open(intent)
         draw()
         Opening.play(this, saved, R.raw.opening, 0xFF00643A.toInt())
+        Thread { Store.tidyTickets(applicationContext); Routes.refresh(applicationContext) }.start()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -112,27 +113,121 @@ class MainActivity : Activity() {
         if (day != null && day!! !in trip) day = null
 
         val y = if (::scroll.isInitialized && scroll.tag == key(trip)) scroll.scrollY else 0
-        val root = vbox().apply { setBackgroundColor(Pal.bg) }
+        // Focus starts on the page, not quick add, so the keyboard only opens when you tap it
+        val root = vbox().apply { setBackgroundColor(Pal.bg); isFocusableInTouchMode = true; descendantFocusability = android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS }
         root.addView(header(trip, today))
         root.addView(strip(trip, today))
 
         val body = vbox().apply { pad(16, 6, 16, 24) }
+        body.addView(tools(trip, today))
+        weather = Weather.saved(this, trip)
+        Weather.update(this, trip) { refresh() }
         val next = Plan.next(trip, now)
         // The sign shows today and on the whole-trip view, not while looking at another day
         if (next != null && (day == null || day == today)) body.addView(sign(trip, next, now), lp(MATCH, WRAP).top(dp(8)))
         for (d in day?.let { listOf(it) } ?: trip.days) dayBlock(body, trip, d, today)
         scroll = ScrollView(this).apply { addView(body); tag = key(trip); isFillViewport = true }
         root.addView(scroll, lp(MATCH, 0, 1f))
+        undoBar()?.let { root.addView(it, lp(MATCH, WRAP)) }
+        val onDay = day ?: if (today in trip) today else trip.start
+        val quick = field("Add a plan, e.g. Louvre 10am tomorrow", quickText).apply {
+            setSingleLine()
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+            setOnEditorActionListener { v, _, _ -> quickAdd(trip, onDay, v.text.toString()); true }
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun afterTextChanged(e: android.text.Editable?) { quickText = e?.toString() ?: "" }
+                override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+                override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+            })
+        }
+        quickField = quick
         root.addView(hbox().apply {
             pad(16, 8, 16, 12)
-            addView(primary("Add a plan", Icon.Kind.PLUS) { addPlan(trip, day ?: if (today in trip) today else trip.start) }, lp(MATCH, WRAP))
+            addView(quick, lp(0, WRAP, 1f).apply { marginEnd = dp(8) })
+            addView(primary("Add", Icon.Kind.PLUS) {
+                if (quick.text.isBlank()) addPlan(trip, onDay) else quickAdd(trip, onDay, quick.text.toString())
+            })
         })
         // The opening animation sits above this, so only the page itself is swapped
         setContentView(root)
+        if (quickText.isEmpty()) root.requestFocus()
         scroll.post { scroll.scrollTo(0, y) }
     }
 
     private fun key(t: Trip) = t.id + day
+
+    private var weather: Map<LocalDate, Weather.Day> = emptyMap()
+    private var quickField: android.widget.EditText? = null
+
+    /** Redraws, unless you're typing in quick add (redrawing would close the keyboard). */
+    private fun refresh() { val q = quickField; if (q == null || !q.hasFocus() || q.text.isEmpty()) draw() }
+    private var quickText = ""
+
+    /** "Louvre 10am tomorrow": saved straight away, with the place looked up in the background. */
+    private fun quickAdd(t: Trip, onDay: LocalDate, typed: String) {
+        val q = QuickAdd.read(typed, t, LocalDate.now())
+        if (q.name.isBlank()) return android.widget.Toast.makeText(this, "Type a place, then a time or day if you like", android.widget.Toast.LENGTH_SHORT).show()
+        val date = q.date ?: onDay
+        val s = Stop(Store.newId(), date, q.time, q.name)
+        var trip = t
+        if (date !in t) trip = t.copy(start = minOf(t.start, date), end = maxOf(t.end, date))
+        Store.save(this, trip.copy(stops = trip.stops + s))
+        Store.offer("Added ${s.name}, " + date.format(DateTimeFormatter.ofPattern("EEE d MMM")) + (q.time?.let { " at " + clock(this, it) } ?: ""), t, s)
+        quickText = ""
+        hideKeyboard()
+        if (day != null) day = date
+        draw()
+        Locate.fill(this, t.id, listOf(s.id)) { refresh() }
+    }
+
+    /** "Deleted Louvre. Undo", for a few seconds after. */
+    private fun undoBar(): View? {
+        val u = Store.undo ?: return null
+        val left = 8000 - (System.currentTimeMillis() - u.at)
+        if (left <= 0) return null
+        handler.postDelayed({ if (Store.undo === u) refresh() }, left + 50)
+        return hbox().apply {
+            setBackgroundColor(Pal.sign)
+            pad(16, 4, 8, 4)
+            addView(label(u.label, 16f, Color.WHITE, lines = 2), lp(0, WRAP, 1f))
+            if (u.label.startsWith("Added") && u.stop != null) addView(Button(context, "Edit", null, 0, Pal.yellow, true) {
+                Store.trip(this@MainActivity, u.trip.id)?.let { t -> t.stops.firstOrNull { it.id == u.stop.id }?.let { edit(t, it) } }
+            })
+            addView(Button(context, "Undo", null, 0, Pal.yellow, true) {
+                Store.undo(this@MainActivity)?.let { tripId = it.id }
+                draw()
+            })
+        }
+    }
+
+    /** Where you're staying, packing, the day's route, sharing and bringing plans in. */
+    private fun tools(t: Trip, today: LocalDate): View {
+        val row = hbox().apply { pad(0, 4, 0, 4) }
+        fun add(v: View) = row.addView(v, lp(WRAP, WRAP).apply { marginEnd = dp(8) })
+        t.base?.let { b ->
+            add(quiet("Back to ${b.name.take(22)}", Icon.Kind.HOME, true) {
+                Places.go(this, Stop("base", today, null, b.name, b.address, b.lat, b.lon, b.googleId))
+            })
+        }
+        val left = t.packing.count { !it.done }
+        add(quiet(if (t.packing.isEmpty()) "Packing" else if (left == 0) "All packed" else "Packing, $left left", Icon.Kind.BAG, true) {
+            startActivity(Intent(this, PackingActivity::class.java).putExtra("trip", t.id))
+        })
+        val d = day
+        if (d != null && t.on(d).size > 1) add(quiet("Day route", Icon.Kind.MAP, true) { DayTools.route(this, t, d) })
+        add(quiet("Share", Icon.Kind.SHARE, true) { DayTools.share(this, t, day) })
+        add(quiet("Bring in plans", Icon.Kind.IMPORT, true) { Import.menu(this, t) { draw() } })
+        return HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }
+    }
+
+    override fun onRequestPermissionsResult(code: Int, asked: Array<out String>, given: IntArray) {
+        super.onRequestPermissionsResult(code, asked, given)
+        val t = Store.trip(this, tripId) ?: return
+        if (code == Import.CALENDAR_CODE) {
+            if (given.firstOrNull() == PackageManager.PERMISSION_GRANTED) Import.calendar(this, t) { draw() }
+            else android.widget.Toast.makeText(this, "Where Next? needs to see your calendar to bring plans in", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
 
     private fun addPlan(t: Trip, d: LocalDate) =
         startActivity(Intent(this, StopActivity::class.java).putExtra("trip", t.id).putExtra("day", d.toString()))
@@ -204,6 +299,19 @@ class MainActivity : Activity() {
         addView(label("Next, " + Plan.until(s.at!!, now), 16f, Pal.yellow, Font.BOLD))
         addView(label(s.name, 28f, Color.WHITE, Font.HEAVY, 3).apply { pad(0, 4, 0, 0) })
         if (s.address.isNotBlank()) addView(label(s.address, 16f, Color.WHITE).apply { pad(0, 3, 0, 0) })
+        if (s.ref.isNotBlank()) addView(label("Booking ${s.ref}", 16f, Pal.yellow, Font.BOLD).apply { pad(0, 6, 0, 0) })
+        Plan.travel(t, s)?.let { tr ->
+            val go = Plan.leaveAt(t, s)
+            val leave = if (go != null && go.toLocalDate() == now.toLocalDate()) {
+                if (go.isAfter(now)) ". Leave at ${clock(context, go.toLocalTime())}" else ". Leave now"
+            } else ""
+            addView(label(Plan.journey(tr, t.mode).replaceFirstChar { it.uppercase() } + (Plan.from(t, s)?.let { " from ${it.name}" } ?: "") + leave,
+                15f, Color.WHITE).apply { pad(0, 6, 0, 0) })
+        }
+        if (s.tickets.isNotEmpty()) addView(hbox().apply {
+            for (tk in s.tickets.take(3)) addView(Button(context, if (s.tickets.size == 1) "Show ticket" else tk.name.take(18), Icon.Kind.TICKET,
+                0x33FFFFFF, Color.WHITE, true) { Tickets.open(this@MainActivity, tk) }, lp(WRAP, WRAP).apply { marginEnd = dp(8) })
+        }, lp(MATCH, WRAP).top(dp(10)))
         addView(hbox().apply {
             addView(vbox().apply {
                 addView(label(clock(context, s.time!!), 26f, Pal.yellow, Font.HEAVY, 1))
@@ -219,6 +327,7 @@ class MainActivity : Activity() {
         body.addView(label(Plan.dayName(d, today), 22f, font = Font.HEAVY).apply { pad(2, 22, 0, 0) })
         val under = (if (d == today || d == today.plusDays(1)) d.format(Plan.LONG) + ", day " else "Day ") + "${t.dayNumber(d)} of ${t.length}"
         body.addView(label(under, 14f, Pal.sub).apply { pad(2, 0, 0, 0) })
+        weather[d]?.let { w -> body.addView(label(w.line(Here.country(this) == "us"), 15f).apply { pad(2, 4, 0, 0) }) }
         body.addView(label(Plan.summary(stops) { clock(this, it) }, 17f).apply { pad(2, 6, 0, 4) })
         for (s in stops) body.addView(card(t, s), lp(MATCH, WRAP).top(dp(8)))
     }
@@ -235,12 +344,50 @@ class MainActivity : Activity() {
                     if (s.done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
                 })
                 if (s.address.isNotBlank()) addView(label(s.address, 15f, Pal.sub))
+                if (s.ref.isNotBlank()) addView(label("Booking ${s.ref}", 15f, if (faded) Pal.sub else Pal.text, Font.BOLD).apply { pad(0, 4, 0, 0) })
                 if (s.notes.isNotBlank()) addView(label(s.notes, 16f, if (faded) Pal.sub else Pal.text).apply { pad(0, 6, 0, 0) })
+                if (!s.done) {
+                    val tight = Plan.tight(t, s)
+                    if (tight != null) addView(label("⚠ " + (if (tight.late) "Not enough time" else "Tight") + ": only ${tight.gap} min after ${tight.after.name}, " +
+                        "and it's ${Plan.journey(tight.travel, t.mode)}", 15f, Pal.danger, Font.BOLD).apply { pad(0, 6, 0, 0) })
+                    else Plan.travel(t, s)?.let { tr ->
+                        addView(label(Plan.journey(tr, t.mode).replaceFirstChar { it.uppercase() } + (Plan.from(t, s)?.let { " from ${it.name}" } ?: ""), 14f, Pal.sub)
+                            .apply { pad(0, 4, 0, 0) })
+                    }
+                }
             }, lp(0, WRAP, 1f))
             addView(tick(s))
         })
-        if (!s.done) addView(quiet("Directions", Icon.Kind.ROUTE, true) { Places.go(this@MainActivity, s) }, lp(WRAP, WRAP).top(dp(10)))
+        if (!s.done) addView(hbox().apply {
+            addView(quiet("Directions", Icon.Kind.ROUTE, true) { Places.go(this@MainActivity, s) })
+            if (s.tickets.isNotEmpty()) addView(quiet(if (s.tickets.size == 1) "Ticket" else "Tickets", Icon.Kind.TICKET, true) {
+                if (s.tickets.size == 1) Tickets.open(this@MainActivity, s.tickets[0])
+                else pickOne("Tickets", s.tickets.map { it.name }, -1) { Tickets.open(this@MainActivity, s.tickets[it]) }
+            }, lp(WRAP, WRAP).apply { marginStart = dp(8) })
+            addView(android.widget.Space(context), lp(0, 1, 1f))
+            addView(iconButton(Icon.Kind.MORE, "More for ${s.name}", Pal.sub) { more(t, s) })
+        }, lp(MATCH, WRAP).top(dp(10)))
         press(dp(14)) { edit(t, s) }
+        setOnLongClickListener { more(t, s); true }
+    }
+
+    /** Move, copy, duplicate, share or delete a plan. */
+    private fun more(t: Trip, s: Stop) {
+        val options = listOf("Move to another day", "Copy to another day", "Duplicate", "Share", "Delete")
+        AlertDialog.Builder(this).setTitle(s.name).setItems(options.toTypedArray()) { _, i ->
+            fun pickDay(title: String, done: (LocalDate) -> Unit) = pickOne(title,
+                t.days.map { it.format(DateTimeFormatter.ofPattern("EEEE d MMMM")) + if (it == s.date) " (now)" else "" }, t.days.indexOf(s.date)) { done(t.days[it]) }
+            fun copy(on: LocalDate) = s.copy(id = Store.newId(), date = on, done = false, travel = null)
+            when (i) {
+                0 -> pickDay("Move to") { d -> Store.saveStop(this, t.id, s.copy(date = d)); if (day != null) day = d; draw() }
+                1 -> pickDay("Copy to") { d -> val c = copy(d); Store.saveStop(this, t.id, c); Store.offer("Added a copy of ${s.name}", t, c); if (day != null) day = d; draw() }
+                2 -> { val c = copy(s.date); Store.saveStop(this, t.id, c); Store.offer("Added a copy of ${s.name}", t, c); draw() }
+                3 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,
+                    listOfNotNull(s.name, s.date.format(Plan.LONG) + (s.time?.let { ", " + clock(this, it) } ?: ""), s.address.ifBlank { null },
+                        Places.directions(this, s).data?.toString()).joinToString("\n")), "Share"))
+                4 -> { Store.deleteStop(this, s.id); draw() }
+            }
+        }.setNegativeButton("Cancel", null).show()
     }
 
     private fun tick(s: Stop) = android.widget.FrameLayout(this).apply {
@@ -261,6 +408,7 @@ class MainActivity : Activity() {
 
     private fun empty() = setContentView(vbox().apply {
         setBackgroundColor(Pal.bg)
+        undoBar()?.let { addView(it, lp(MATCH, WRAP)) }
         addView(hbox().apply {
             gravity = Gravity.END
             pad(4, 8, 4, 0)

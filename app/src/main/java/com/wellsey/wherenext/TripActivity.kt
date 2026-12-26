@@ -1,6 +1,7 @@
 package com.wellsey.wherenext
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.LinearLayout
@@ -17,6 +18,10 @@ class TripActivity : Activity() {
     private lateinit var name: android.widget.EditText
     private lateinit var dates: LinearLayout
     private var changed = false
+    private var base: Base? = null
+    private var mode = Mode.WALK
+    private lateinit var baseBox: LinearLayout
+    private lateinit var modeBox: LinearLayout
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
@@ -43,16 +48,57 @@ class TripActivity : Activity() {
         dates = hbox()
         b.addView(dates)
         drawDates()
+        base = t?.base
+        mode = t?.mode ?: Mode.WALK
+        b.addView(heading("Where are you staying? (optional)"))
+        baseBox = vbox()
+        b.addView(baseBox)
+        drawBase()
+        b.addView(heading("Getting around"))
+        modeBox = vbox()
+        b.addView(modeBox)
+        drawMode()
         b.addView(heading("Trip name (optional)"))
         name = field("Same as the place", if (t != null && t.name != t.destination) t.name else "")
         name.setSingleLine()
         b.addView(name, lp(MATCH, WRAP))
         if (t != null) b.addView(Button(this, "Delete trip", null, 0, Pal.danger, true) {
-            ask("Delete ${t.name}?", if (t.stops.isEmpty()) "You can't undo this." else "Its ${t.stops.size} plans go too. You can't undo this.", "Delete") {
-                Store.deleteTrip(this, t.id); finish()
+            ask("Delete ${t.name}?", if (t.stops.isEmpty()) "You can undo this straight after." else "Its ${t.stops.size} plans go too. You can undo this straight after.", "Delete") {
+                Store.deleteTrip(this, t.id)
+                startActivity(Intent(this, MainActivity::class.java))
+                finish()
             }
         }, lp(MATCH, WRAP).top(dp(24)))
         page.foot.addView(primary("Save trip") { save() }, lp(MATCH, WRAP))
+    }
+
+    private fun drawBase() {
+        baseBox.removeAllViews()
+        val bb = base
+        if (bb == null) {
+            val near = place?.lat?.let { it to place!!.lon!! } ?: old?.centre()
+            baseBox.addView(PlaceSearch(this, "Hotel, flat or address", false, (old?.name ?: search.typed) to near, {}) { p ->
+                base = Base(p.name, p.address, p.lat, p.lon, p.googleId); changed = true; drawBase()
+            })
+            baseBox.addView(label("Used for \"Take me back\", the day's route, and travel time to your first plan each day.", 14f, Pal.sub).apply { pad(2, 6, 0, 0) })
+            return
+        }
+        baseBox.addView(hbox().apply {
+            background = rounded(Pal.card, dp(10))
+            pad(14, 8, 4, 8)
+            addView(vbox().apply {
+                addView(label(bb.name, 17f, font = Font.BOLD))
+                if (bb.address.isNotBlank()) addView(label(bb.address, 15f, Pal.sub))
+            }, lp(0, WRAP, 1f))
+            addView(iconButton(Icon.Kind.CLOSE, "Remove where you're staying", Pal.sub) { base = null; changed = true; drawBase() })
+        })
+    }
+
+    private fun drawMode() {
+        modeBox.removeAllViews()
+        modeBox.addView(choice("Travel times are worked out for", mode.label) {
+            pickOne("Getting around", Mode.values().map { it.label }, mode.ordinal) { mode = Mode.values()[it]; changed = true; drawMode() }
+        }, lp(MATCH, WRAP))
     }
 
     private fun drawDates() {
@@ -91,7 +137,7 @@ class TripActivity : Activity() {
         val same = t != null && place == null && t.destination == where
         val picked = place?.takeIf { it.name == where }
         val trip = Trip(t?.id ?: Store.newId(), called, start, end, where,
-            if (same) t!!.lat else picked?.lat, if (same) t!!.lon else picked?.lon, stops)
+            if (same) t!!.lat else picked?.lat, if (same) t!!.lon else picked?.lon, stops, base, mode, t?.packing.orEmpty())
         Store.save(this, trip)
         startActivity(MainActivity.show(this, trip.id, if (LocalDate.now() in trip) LocalDate.now() else start))
         finish()

@@ -23,7 +23,30 @@ object Store {
     fun save(ctx: Context, trip: Trip) =
         write(ctx, trips(ctx).filter { it.id != trip.id } + trip)
 
-    fun deleteTrip(ctx: Context, id: String) = write(ctx, trips(ctx).filter { it.id != id })
+    /** What was last deleted, so it can be put back. */
+    class Undo(val label: String, val trip: Trip, val stop: Stop?, val at: Long = System.currentTimeMillis())
+    var undo: Undo? = null
+        private set
+
+    /** Something to offer an Undo for, such as a plan just added. */
+    fun offer(label: String, trip: Trip, stop: Stop?) { undo = Undo(label, trip, stop) }
+
+    fun deleteTrip(ctx: Context, id: String) {
+        trip(ctx, id)?.let { undo = Undo("Deleted ${it.name}", it, null) }
+        write(ctx, trips(ctx).filter { it.id != id })
+    }
+
+    /** Puts back what was last deleted, or takes away what was just added. */
+    fun undo(ctx: Context): Trip? {
+        val u = undo ?: return null
+        undo = null
+        return if (u.label.startsWith("Added")) { deleteStopQuietly(ctx, u.stop!!.id); trip(ctx, u.trip.id) }
+        else if (u.stop == null) { write(ctx, trips(ctx).filter { it.id != u.trip.id } + u.trip); u.trip }
+        else { saveStop(ctx, u.trip.id, u.stop); trip(ctx, u.trip.id) }
+    }
+
+    private fun deleteStopQuietly(ctx: Context, stopId: String) =
+        write(ctx, trips(ctx).map { t -> t.copy(stops = t.stops.filter { it.id != stopId }) })
 
     /** Adds or replaces a plan, moving it between trips if needed. */
     fun saveStop(ctx: Context, tripId: String, stop: Stop) = write(ctx, trips(ctx).map { t ->
@@ -31,7 +54,17 @@ object Store {
         if (t.id == tripId) t.copy(stops = others + stop) else t.copy(stops = others)
     })
 
-    fun deleteStop(ctx: Context, stopId: String) = write(ctx, trips(ctx).map { t -> t.copy(stops = t.stops.filter { it.id != stopId }) })
+    fun deleteStop(ctx: Context, stopId: String) {
+        for (t in trips(ctx)) t.stops.firstOrNull { it.id == stopId }?.let { undo = Undo("Deleted ${it.name}", t, it) }
+        deleteStopQuietly(ctx, stopId)
+    }
+
+    /** Tickets that no plan uses any more are thrown away, unless Undo could still bring them back. */
+    fun tidyTickets(ctx: Context) {
+        val used = trips(ctx).flatMap { t -> t.stops.flatMap { s -> s.tickets.map { it.file } } }.toSet() +
+            (undo?.let { u -> (u.stop?.let(::listOf) ?: u.trip.stops).flatMap { s -> s.tickets.map { it.file } } } ?: emptyList())
+        Tickets.dir(ctx).listFiles()?.filter { it.name !in used && System.currentTimeMillis() - it.lastModified() > 3_600_000 }?.forEach { it.delete() }
+    }
 
     @Synchronized
     private fun write(ctx: Context, list: List<Trip>) {
@@ -40,6 +73,13 @@ object Store {
         prefs(ctx).edit().putString("trips", JSONArray(sorted.map(::toJson)).toString()).commit()
         Alerts.sync(ctx)
         TodayWidget.refresh(ctx)
+        Routes.refresh(ctx)
+    }
+
+    /** Saves travel times worked out in the background, without touching anything changed meanwhile. */
+    fun setTravel(ctx: Context, found: Map<String, Travel>) {
+        if (found.isEmpty()) return
+        write(ctx, trips(ctx).map { t -> t.copy(stops = t.stops.map { s -> found[s.id]?.let { s.copy(travel = it) } ?: s }) })
     }
 
     private fun read(s: String?): List<Trip> {
@@ -51,31 +91,39 @@ object Store {
     private fun toJson(t: Trip): JSONObject = JSONObject()
         .put("id", t.id).put("name", t.name).put("start", t.start.toString()).put("end", t.end.toString())
         .put("destination", t.destination).putOpt("lat", t.lat).putOpt("lon", t.lon)
+        .put("mode", t.mode.name)
+        .putOpt("base", t.base?.let { b -> JSONObject().put("name", b.name).put("address", b.address).putOpt("lat", b.lat).putOpt("lon", b.lon).putOpt("gid", b.googleId) })
+        .put("packing", JSONArray(t.packing.map { JSONObject().put("id", it.id).put("text", it.text).put("done", it.done) }))
         .put("stops", JSONArray(t.stops.map { s ->
             JSONObject().put("id", s.id).put("date", s.date.toString()).putOpt("time", s.time?.toString())
                 .put("name", s.name).put("address", s.address).putOpt("lat", s.lat).putOpt("lon", s.lon)
                 .putOpt("gid", s.googleId).putOpt("link", s.link).put("notes", s.notes)
-                .put("alert", s.alert).put("done", s.done)
+                .put("alert", s.alert).put("done", s.done).put("ref", s.ref)
+                .put("tickets", JSONArray(s.tickets.map { JSONObject().put("file", it.file).put("name", it.name) }))
+                .putOpt("travel", s.travel?.let { JSONObject().put("key", it.key).put("min", it.minutes).put("rough", it.rough) })
         }))
 
     private fun JSONObject.num(k: String) = if (has(k)) getDouble(k) else null
     private fun JSONObject.str(k: String) = if (has(k)) getString(k) else null
 
-    private fun fromJson(o: JSONObject): Trip {
-        val a = o.getJSONArray("stops")
-        return Trip(
-            o.getString("id"), o.getString("name"), LocalDate.parse(o.getString("start")), LocalDate.parse(o.getString("end")),
-            o.optString("destination"), o.num("lat"), o.num("lon"),
-            (0 until a.length()).map { i ->
-                val s = a.getJSONObject(i)
-                Stop(
-                    s.getString("id"), LocalDate.parse(s.getString("date")), s.str("time")?.let(LocalTime::parse),
-                    s.getString("name"), s.optString("address"), s.num("lat"), s.num("lon"), s.str("gid"), s.str("link"),
-                    s.optString("notes"), s.optInt("alert", ALERT_DEFAULT), s.optBoolean("done"),
-                )
-            },
-        )
-    }
+    private fun JSONObject.list(k: String): List<JSONObject> = optJSONArray(k)?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } } ?: emptyList()
+
+    private fun fromJson(o: JSONObject): Trip = Trip(
+        o.getString("id"), o.getString("name"), LocalDate.parse(o.getString("start")), LocalDate.parse(o.getString("end")),
+        o.optString("destination"), o.num("lat"), o.num("lon"),
+        o.list("stops").map { s ->
+            Stop(
+                s.getString("id"), LocalDate.parse(s.getString("date")), s.str("time")?.let(LocalTime::parse),
+                s.getString("name"), s.optString("address"), s.num("lat"), s.num("lon"), s.str("gid"), s.str("link"),
+                s.optString("notes"), s.optInt("alert", ALERT_DEFAULT), s.optBoolean("done"), s.optString("ref"),
+                s.list("tickets").map { Ticket(it.getString("file"), it.optString("name")) },
+                s.optJSONObject("travel")?.let { Travel(it.getString("key"), it.getInt("min"), it.optBoolean("rough")) },
+            )
+        },
+        o.optJSONObject("base")?.let { b -> Base(b.getString("name"), b.optString("address"), b.num("lat"), b.num("lon"), b.str("gid")) },
+        runCatching { Mode.valueOf(o.getString("mode")) }.getOrDefault(Mode.WALK),
+        o.list("packing").map { Pack(it.getString("id"), it.getString("text"), it.optBoolean("done")) },
+    )
 }
 
 class Prefs(ctx: Context) {
@@ -115,6 +163,16 @@ class Prefs(ctx: Context) {
     var lastCheck: Long
         get() = p.getLong("lastCheck", 0)
         set(v) = p.edit().putLong("lastCheck", v).apply()
+
+    /** An extra alert when it's time to set off, using the travel time. */
+    var leaveOn: Boolean
+        get() = p.getBoolean("leaveOn", true)
+        set(v) = p.edit().putBoolean("leaveOn", v).apply()
+
+    /** The evening-before reminder to pack. */
+    var packOn: Boolean
+        get() = p.getBoolean("packOn", true)
+        set(v) = p.edit().putBoolean("packOn", v).apply()
 
     var askedNotify: Boolean
         get() = p.getBoolean("askedNotify", false)

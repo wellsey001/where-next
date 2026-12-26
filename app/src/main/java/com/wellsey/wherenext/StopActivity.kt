@@ -30,14 +30,21 @@ class StopActivity : Activity() {
     private lateinit var alertBox: LinearLayout
     private lateinit var notes: EditText
     private var changed = false
+    private var tickets: List<Ticket> = emptyList()
+    private lateinit var ref: EditText
+    private lateinit var ticketBox: LinearLayout
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         Pal.init(this)
         val today = LocalDate.now()
-        val shared = if (intent.action == Intent.ACTION_SEND) intent.getStringExtra(Intent.EXTRA_TEXT)
+        // From Are We Still On? or Dead Letter: a plan with a name, place, day and time, still to be saved
+        val given = if (intent.action == ADD) Shared(intent.getStringExtra("name").orEmpty(), intent.getStringExtra("place").orEmpty(), null) else null
+        val givenDay = if (given != null) intent.getStringExtra("date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() } else null
+        val shared = given ?: if (intent.action == Intent.ACTION_SEND) intent.getStringExtra(Intent.EXTRA_TEXT)
             ?.let { Shared.parse(it, intent.getStringExtra(Intent.EXTRA_SUBJECT)) } else null
-        val t = Store.trip(this, intent.getStringExtra("trip")) ?: Plan.current(Store.trips(this), today, Prefs(this).lastTrip)
+        val t = Store.trip(this, intent.getStringExtra("trip")) ?: givenDay?.let { d -> Store.trips(this).firstOrNull { d in it } }
+            ?: Plan.current(Store.trips(this), today, Prefs(this).lastTrip)
         if (t == null) {
             Toast.makeText(this, "Add a trip first, then share the place again", Toast.LENGTH_LONG).show()
             startActivity(Intent(this, TripActivity::class.java))
@@ -47,8 +54,9 @@ class StopActivity : Activity() {
         trip = t
         val s = t.stops.firstOrNull { it.id == intent.getStringExtra("stop") }
         old = s
-        date = s?.date ?: intent.getStringExtra("day")?.let(LocalDate::parse) ?: if (today in t) today else t.start
-        time = s?.time
+        date = s?.date ?: givenDay ?: intent.getStringExtra("day")?.let(LocalDate::parse) ?: if (today in t) today else t.start
+        time = s?.time ?: if (given != null) intent.getStringExtra("time")?.let { runCatching { LocalTime.parse(it) }.getOrNull() } else null
+        tickets = s?.tickets.orEmpty()
         alert = s?.alert ?: ALERT_DEFAULT
         link = s?.link ?: shared?.link?.takeIf(Shared::isMaps)
 
@@ -64,11 +72,24 @@ class StopActivity : Activity() {
         alertBox = vbox()
         b.addView(alertBox)
         b.addView(heading("Notes"))
-        notes = field("Booking number, who's coming, what to bring", s?.notes ?: "", multi = true)
+        notes = field("Who's coming, what to bring", s?.notes ?: (if (given != null) intent.getStringExtra("notes").orEmpty() else ""), multi = true)
         b.addView(notes, lp(MATCH, WRAP))
+        b.addView(heading("Tickets and booking"))
+        ref = field("Booking reference", s?.ref ?: (if (given != null) intent.getStringExtra("ref").orEmpty() else "")).apply {
+            setSingleLine()
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        b.addView(ref, lp(MATCH, WRAP))
+        ticketBox = vbox()
+        b.addView(ticketBox, lp(MATCH, WRAP))
+        drawTickets()
         if (s != null) b.addView(Button(this, "Delete plan", null, 0, Pal.danger, true) {
-            ask("Delete ${s.name}?", "You can't undo this.", "Delete") { Store.deleteStop(this, s.id); finish() }
+            // No need to ask first: the main page offers Undo
+            Store.deleteStop(this, s.id)
+            startActivity(MainActivity.show(this, trip.id, s.date))
+            finish()
         }, lp(MATCH, WRAP).top(dp(24)))
+        if (given != null) changed = true
         page.foot.addView(primary("Save plan") { save() }, lp(MATCH, WRAP))
 
         when {
@@ -78,6 +99,37 @@ class StopActivity : Activity() {
         }
         drawWhen()
         drawAlert()
+    }
+
+    private fun drawTickets() {
+        ticketBox.removeAllViews()
+        for (tk in tickets) ticketBox.addView(hbox().apply {
+            background = rounded(Pal.card, dp(10))
+            pad(14, 4, 4, 4)
+            addView(Icon(context, Icon.Kind.TICKET, Pal.accent), lp(dp(22), dp(22)).apply { marginEnd = dp(10) })
+            addView(label(tk.name, 16f, lines = 2), lp(0, WRAP, 1f))
+            addView(iconButton(Icon.Kind.CLOSE, "Remove ${tk.name}", Pal.sub) { tickets = tickets - tk; changed = true; drawTickets() })
+            press(dp(10)) { Tickets.open(this@StopActivity, tk) }
+        }, lp(MATCH, WRAP).top(dp(8)))
+        ticketBox.addView(quiet("Attach a ticket", Icon.Kind.TICKET, true) {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "application/pdf")), PICK)
+        }, lp(WRAP, WRAP).top(dp(8)))
+        if (tickets.isEmpty()) ticketBox.addView(label("A picture or PDF. It's kept in the app, so it opens with no signal.", 14f, Pal.sub).apply { pad(2, 6, 0, 0) })
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        super.onActivityResult(code, result, data)
+        val uri = data?.data ?: return
+        if (code != PICK || result != RESULT_OK) return
+        Thread {
+            val tk = Tickets.copyIn(applicationContext, uri)
+            runOnUiThread {
+                if (tk == null) Toast.makeText(this, "That needs to be a picture or a PDF", Toast.LENGTH_LONG).show()
+                else { tickets = tickets + tk; changed = true; drawTickets() }
+            }
+        }.start()
     }
 
     private fun showSearch(text: String) {
@@ -176,12 +228,21 @@ class StopActivity : Activity() {
         val same = p != null && typed == p.address
         return Stop(old?.id ?: Store.newId(), date, time, title, typed,
             if (same) p!!.lat else null, if (same) p!!.lon else null, if (same) p!!.googleId else null,
-            link, notes.text.toString().trim(), alert, old?.done ?: false)
+            link, notes.text.toString().trim(), alert, old?.done ?: false, ref.text.toString().trim(), tickets, old?.travel)
     }
 
     private fun save() {
         val s = draft() ?: return
+        if (s.date !in trip) {
+            // A booking from another app can fall just outside the trip, like a hotel the night before
+            return ask("Stretch ${trip.name}?", "This plan is on ${s.date.format(Plan.LONG)}, outside the trip's dates. Make the trip include it?", "Stretch it") {
+                Store.save(this, trip.copy(start = minOf(trip.start, s.date), end = maxOf(trip.end, s.date)))
+                trip = Store.trip(this, trip.id)!!
+                save()
+            }
+        }
         Store.saveStop(this, trip.id, s)
+        if (s.lat == null && s.address.isNotBlank()) Locate.fill(this, trip.id, listOf(s.id))
         startActivity(MainActivity.show(this, trip.id, date))
         finish()
     }
@@ -198,5 +259,8 @@ class StopActivity : Activity() {
 
     companion object {
         val CHOICES = listOf(ALERT_NONE, 0, 15, 30, 60, 120, 1440)
+        /** Other apps (Are We Still On?, Dead Letter) send plans to be added with this. */
+        const val ADD = "com.wellsey.wherenext.ADD"
+        private const val PICK = 5
     }
 }
