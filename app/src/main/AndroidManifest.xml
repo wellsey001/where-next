@@ -68,6 +68,8 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".IdeasActivity" android:exported="false" />
+        <activity android:name=".IdeaActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".PackingActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".TicketActivity" android:exported="false" />
 

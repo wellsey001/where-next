@@ -115,7 +115,7 @@ fun Context.quiet(s: String, icon: Icon.Kind? = null, small: Boolean = false, on
 
 /** Line icons on a 24-unit grid. */
 class Icon(ctx: Context, private val kind: Kind, private val color: Int) : View(ctx) {
-    enum class Kind { PLUS, BACK, GEAR, EDIT, ROUTE, DOWN, TICK, CLOSE, SEARCH, HOME, SHARE, BAG, TICKET, MAP, MORE, IMPORT, CLOUD }
+    enum class Kind { PLUS, BACK, GEAR, EDIT, ROUTE, DOWN, TICK, CLOSE, SEARCH, HOME, SHARE, BAG, TICKET, MAP, MORE, IMPORT, CLOUD, IDEA }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -156,6 +156,7 @@ class Icon(ctx: Context, private val kind: Kind, private val color: Int) : View(
             Kind.IMPORT -> { c.lines(12f, 4f, 12f, 15f); c.lines(7.5f, 10.5f, 12f, 15f, 16.5f, 10.5f); c.lines(4f, 15f, 4f, 20f, 20f, 20f, 20f, 15f) }
             Kind.CLOUD -> { c.drawArc(4f, 9f, 12f, 17f, 90f, 180f, false, paint); c.drawArc(8f, 5f, 17f, 14f, 180f, 160f, false, paint)
                 c.drawArc(13f, 9f, 21f, 17f, -90f, 180f, false, paint); c.lines(8f, 17f, 17f, 17f) }
+            Kind.IDEA -> { c.drawCircle(12f, 10f, 5.5f, paint); c.lines(9.5f, 17.5f, 14.5f, 17.5f); c.lines(10.5f, 20.5f, 13.5f, 20.5f); c.lines(10f, 15f, 10f, 17.5f); c.lines(14f, 15f, 14f, 17.5f) }
             Kind.GEAR -> {
                 for (y in listOf(7f to 15f, 17f to 9f)) {
                     c.lines(4f, y.first, y.second - 2.6f, y.first)

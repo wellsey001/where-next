@@ -49,6 +49,22 @@ object Locate {
     }
 }
 
+/** Looks up an idea typed by hand, so it has a position for maps and directions. */
+fun Locate.fillIdea(ctx: Context, tripId: String, ideaId: String) {
+    val app = ctx.applicationContext
+    Thread {
+        val t = Store.trip(app, tripId) ?: return@Thread
+        val i = t.ideas.firstOrNull { it.id == ideaId && it.lat == null } ?: return@Thread
+        val near = t.base?.spot?.let { it.lat to it.lon } ?: t.centre()
+        val session = Places.newSession()
+        val hit = runCatching { Places.search(app, listOf(i.name, i.address).filter { it.isNotBlank() }.joinToString(", "), near, session, false).places }
+            .getOrDefault(emptyList()).firstOrNull()?.let { Places.resolve(app, it, session) } ?: return@Thread
+        if (hit.lat == null || (near != null && Rank.km(near, hit.lat, hit.lon!!) > Rank.NEAR)) return@Thread
+        val now = Store.trip(app, tripId) ?: return@Thread
+        Store.save(app, now.copy(ideas = now.ideas.map { if (it.id == ideaId && it.lat == null) it.copy(lat = hit.lat, lon = hit.lon, googleId = hit.googleId) else it }))
+    }.start()
+}
+
 /** Sharing a day or a trip, and opening a whole day's route. */
 object DayTools {
     fun share(a: Activity, t: Trip, day: LocalDate?) {

@@ -33,6 +33,10 @@ data class Stop(
     val tickets: List<Ticket> = emptyList(),
     /** How long it takes to get here from the place before, once worked out. */
     val travel: Travel? = null,
+    /** The place's own website. */
+    val website: String = "",
+    /** The idea this plan came from, if it did. */
+    val idea: String? = null,
 ) {
     val at: LocalDateTime? get() = time?.let { date.atTime(it) }
     val spot: Spot? get() = if (lat != null && lon != null) Spot(name, lat, lon) else null
@@ -57,6 +61,22 @@ enum class Mode(val label: String, val how: String) {
     WALK("Walking", "walk"), TRANSIT("Public transport", "by public transport"), DRIVE("Driving", "drive"), BIKE("Cycling", "cycle")
 }
 
+/** A place you might go on a trip, kept until you put it on a day. */
+data class Idea(
+    val id: String,
+    val name: String,
+    val address: String = "",
+    val lat: Double? = null,
+    val lon: Double? = null,
+    val googleId: String? = null,
+    val link: String? = null,
+    val website: String = "",
+    val notes: String = "",
+) {
+    /** A plan for [day] with everything filled in from the idea, and no time yet. */
+    fun toStop(id: String, day: LocalDate) = Stop(id, day, null, name, address, lat, lon, googleId, link, notes, website = website, idea = this.id)
+}
+
 /** One thing to pack. */
 data class Pack(val id: String, val text: String, val done: Boolean = false)
 
@@ -75,7 +95,11 @@ data class Trip(
     val base: Base? = null,
     val mode: Mode = Mode.WALK,
     val packing: List<Pack> = emptyList(),
+    val ideas: List<Idea> = emptyList(),
 ) {
+    /** The days an idea has been put on. */
+    fun planned(idea: Idea): List<LocalDate> = stops.filter { it.idea == idea.id }.map { it.date }.distinct().sorted()
+
     val length: Int get() = ChronoUnit.DAYS.between(start, end).toInt() + 1
     val days: List<LocalDate> get() = (0 until length).map { start.plusDays(it.toLong()) }
     operator fun contains(day: LocalDate) = !day.isBefore(start) && !day.isAfter(end)
