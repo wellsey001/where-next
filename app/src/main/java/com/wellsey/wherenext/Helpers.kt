@@ -106,7 +106,7 @@ object Import {
         val awso = a.packageManager.getLaunchIntentForPackage("com.wellsey.stillon")
         val dl = Intent("com.wellsey.deadletter.BOOKINGS").setPackage("com.wellsey.deadletter")
         val hasDl = a.packageManager.resolveActivity(dl, 0) != null
-        val options = listOf("From your calendar", "From Are We Still On?", "Booking emails, from Dead Letter")
+        val options = listOf("From Sundial (your calendar)", "From Are We Still On?", "Booking emails, from Dead Letter")
         AlertDialog.Builder(a).setTitle("Bring in plans")
             .setItems(options.toTypedArray()) { _, i ->
                 when (i) {
@@ -156,7 +156,7 @@ object Import {
         val names = fresh.map { e ->
             e.day.format(java.time.format.DateTimeFormatter.ofPattern("EEE d")) + ", " + (e.time?.let { clock(a, it) } ?: "all day") + "\n" + e.title
         }.toTypedArray()
-        AlertDialog.Builder(a).setTitle("Add from your calendar")
+        AlertDialog.Builder(a).setTitle("Add from Sundial")
             .setMultiChoiceItems(names, picked) { _, i, on -> picked[i] = on }
             .setPositiveButton("Add") { _, _ ->
                 val adding = fresh.filterIndexed { i, _ -> picked[i] }.map { e ->
