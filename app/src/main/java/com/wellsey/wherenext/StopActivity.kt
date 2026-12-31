@@ -32,6 +32,8 @@ class StopActivity : Activity() {
     private var changed = false
     private var tickets: List<Ticket> = emptyList()
     private lateinit var ref: EditText
+    private lateinit var site: EditText
+    private var fromIdea: String? = null
     private lateinit var ticketBox: LinearLayout
 
     override fun onCreate(saved: Bundle?) {
@@ -74,6 +76,13 @@ class StopActivity : Activity() {
         b.addView(heading("Notes"))
         notes = field("Who's coming, what to bring", s?.notes ?: (if (given != null) intent.getStringExtra("notes").orEmpty() else ""), multi = true)
         b.addView(notes, lp(MATCH, WRAP))
+        b.addView(heading("Website (optional)"))
+        site = field("example.com", s?.website.orEmpty()).apply {
+            setSingleLine()
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        }
+        b.addView(site, lp(MATCH, WRAP))
+        fromIdea = s?.idea
         b.addView(heading("Tickets and booking"))
         ref = field("Booking reference", s?.ref ?: (if (given != null) intent.getStringExtra("ref").orEmpty() else "")).apply {
             setSingleLine()
@@ -138,6 +147,17 @@ class StopActivity : Activity() {
         val ps = PlaceSearch(this, "Search for a place", false, trip.name to trip.centre(), { requestPermissions(Here.WANTED, 1) }) { link = null; changed = true; showPlace(it) }
         if (nearMe) ps.nearMe()
         search = ps
+        // A new plan can come straight from an idea, with everything already filled in
+        val ideas = Store.trip(this, trip.id)?.ideas.orEmpty()
+        if (old == null && ideas.isNotEmpty()) where.addView(quiet("Pick from your ideas (${ideas.size})", Icon.Kind.IDEA, true) {
+            pickOne("Your ideas", ideas.map { i -> i.name + Store.trip(this, trip.id)!!.planned(i).let { if (it.isEmpty()) "" else "  (already on a day)" } }, -1) { n ->
+                val i = ideas[n]
+                link = i.link; fromIdea = i.id; changed = true
+                if (site.text.isBlank()) site.setText(i.website)
+                if (notes.text.isBlank()) notes.setText(i.notes)
+                showPlace(Place(i.name, i.address, i.lat, i.lon, i.googleId))
+            }
+        }, lp(WRAP, WRAP).apply { bottomMargin = dp(8) })
         where.addView(ps)
         if (text.isNotEmpty()) ps.input.setText(text)
         else if (old == null) { ps.input.requestFocus() }
@@ -228,7 +248,8 @@ class StopActivity : Activity() {
         val same = p != null && typed == p.address
         return Stop(old?.id ?: Store.newId(), date, time, title, typed,
             if (same) p!!.lat else null, if (same) p!!.lon else null, if (same) p!!.googleId else null,
-            link, notes.text.toString().trim(), alert, old?.done ?: false, ref.text.toString().trim(), tickets, old?.travel)
+            link, notes.text.toString().trim(), alert, old?.done ?: false, ref.text.toString().trim(), tickets, old?.travel,
+            site.text.toString().trim(), fromIdea)
     }
 
     private fun save() {

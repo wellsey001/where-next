@@ -94,13 +94,17 @@ object Store {
         .put("mode", t.mode.name)
         .putOpt("base", t.base?.let { b -> JSONObject().put("name", b.name).put("address", b.address).putOpt("lat", b.lat).putOpt("lon", b.lon).putOpt("gid", b.googleId) })
         .put("packing", JSONArray(t.packing.map { JSONObject().put("id", it.id).put("text", it.text).put("done", it.done) }))
+        .put("ideas", JSONArray(t.ideas.map { i ->
+            JSONObject().put("id", i.id).put("name", i.name).put("address", i.address).putOpt("lat", i.lat).putOpt("lon", i.lon)
+                .putOpt("gid", i.googleId).putOpt("link", i.link).put("website", i.website).put("notes", i.notes)
+        }))
         .put("stops", JSONArray(t.stops.map { s ->
             JSONObject().put("id", s.id).put("date", s.date.toString()).putOpt("time", s.time?.toString())
                 .put("name", s.name).put("address", s.address).putOpt("lat", s.lat).putOpt("lon", s.lon)
                 .putOpt("gid", s.googleId).putOpt("link", s.link).put("notes", s.notes)
                 .put("alert", s.alert).put("done", s.done).put("ref", s.ref)
                 .put("tickets", JSONArray(s.tickets.map { JSONObject().put("file", it.file).put("name", it.name) }))
-                .putOpt("travel", s.travel?.let { JSONObject().put("key", it.key).put("min", it.minutes).put("rough", it.rough) })
+                .putOpt("travel", s.travel?.let { JSONObject().put("key", it.key).put("min", it.minutes).put("rough", it.rough) }).put("website", s.website).putOpt("idea", s.idea)
         }))
 
     private fun JSONObject.num(k: String) = if (has(k)) getDouble(k) else null
@@ -118,11 +122,13 @@ object Store {
                 s.optString("notes"), s.optInt("alert", ALERT_DEFAULT), s.optBoolean("done"), s.optString("ref"),
                 s.list("tickets").map { Ticket(it.getString("file"), it.optString("name")) },
                 s.optJSONObject("travel")?.let { Travel(it.getString("key"), it.getInt("min"), it.optBoolean("rough")) },
+                s.optString("website"), s.str("idea"),
             )
         },
         o.optJSONObject("base")?.let { b -> Base(b.getString("name"), b.optString("address"), b.num("lat"), b.num("lon"), b.str("gid")) },
         runCatching { Mode.valueOf(o.getString("mode")) }.getOrDefault(Mode.WALK),
         o.list("packing").map { Pack(it.getString("id"), it.getString("text"), it.optBoolean("done")) },
+        o.list("ideas").map { i -> Idea(i.getString("id"), i.getString("name"), i.optString("address"), i.num("lat"), i.num("lon"), i.str("gid"), i.str("link"), i.optString("website"), i.optString("notes")) },
     )
 }
 

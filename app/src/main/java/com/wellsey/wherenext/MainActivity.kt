@@ -214,6 +214,14 @@ class MainActivity : Activity() {
         add(quiet(if (t.packing.isEmpty()) "Packing" else if (left == 0) "All packed" else "Packing, $left left", Icon.Kind.BAG, true) {
             startActivity(Intent(this, PackingActivity::class.java).putExtra("trip", t.id))
         })
+        // Ideas: the list, and putting some on the day you're looking at
+        add(quiet(if (t.ideas.isEmpty()) "Ideas" else "Ideas, ${t.ideas.size}", Icon.Kind.IDEA, true) {
+            startActivity(Intent(this, IdeasActivity::class.java).putExtra("trip", t.id))
+        })
+        if (t.ideas.isNotEmpty()) add(quiet("Add from ideas", Icon.Kind.PLUS, true) {
+            val on = day ?: if (today in t) today else t.start
+            Ideas.pick(this, t, on) { if (day != null) day = on; draw() }
+        })
         val d = day
         if (d != null && t.on(d).size > 1) add(quiet("Day route", Icon.Kind.MAP, true) { DayTools.route(this, t, d) })
         add(quiet("Share", Icon.Kind.SHARE, true) { DayTools.share(this, t, day) })
@@ -361,6 +369,8 @@ class MainActivity : Activity() {
         })
         if (!s.done) addView(hbox().apply {
             addView(quiet("Directions", Icon.Kind.ROUTE, true) { Places.go(this@MainActivity, s) })
+            if (s.website.isNotBlank()) addView(quiet("Website", Icon.Kind.SHARE, true) { Ideas.openSite(this@MainActivity, s.website) },
+                lp(WRAP, WRAP).apply { marginStart = dp(8) })
             if (s.tickets.isNotEmpty()) addView(quiet(if (s.tickets.size == 1) "Ticket" else "Tickets", Icon.Kind.TICKET, true) {
                 if (s.tickets.size == 1) Tickets.open(this@MainActivity, s.tickets[0])
                 else pickOne("Tickets", s.tickets.map { it.name }, -1) { Tickets.open(this@MainActivity, s.tickets[it]) }

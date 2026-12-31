@@ -81,3 +81,21 @@ class NewPlanTest {
         assertNotNull(Plan.tripText(t) { it.toString() }.lines().firstOrNull { it == "Staying at Hôtel Lutetia, 45 Bd Raspail" })
     }
 }
+
+class IdeasTest {
+    @Test fun ideaBecomesAPlanAndShowsWhereItIs() {
+        val d = java.time.LocalDate.of(2027, 1, 1)
+        val idea = Idea("i1", "Musée d'Orsay", "1 Rue de la Légion d'Honneur", 48.86, 2.326, "g1", null, "musee-orsay.fr", "Go on Thursday evening")
+        var t = Trip("t", "Paris", d, d.plusDays(3), ideas = listOf(idea))
+        assertTrue(t.planned(idea).isEmpty())
+        val s = idea.toStop("s1", d.plusDays(2))
+        assertEquals("musee-orsay.fr", s.website)
+        assertEquals("Go on Thursday evening", s.notes)
+        assertEquals(null, s.time)
+        assertEquals("i1", s.idea)
+        t = t.copy(stops = listOf(s))
+        assertEquals(listOf(d.plusDays(2)), t.planned(idea))
+        // Delete the plan and the idea is free again
+        assertTrue(t.copy(stops = emptyList()).planned(idea).isEmpty())
+    }
+}

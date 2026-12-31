@@ -137,7 +137,7 @@ class TripActivity : Activity() {
         val same = t != null && place == null && t.destination == where
         val picked = place?.takeIf { it.name == where }
         val trip = Trip(t?.id ?: Store.newId(), called, start, end, where,
-            if (same) t!!.lat else picked?.lat, if (same) t!!.lon else picked?.lon, stops, base, mode, t?.packing.orEmpty())
+            if (same) t!!.lat else picked?.lat, if (same) t!!.lon else picked?.lon, stops, base, mode, t?.packing.orEmpty(), t?.ideas.orEmpty())
         Store.save(this, trip)
         startActivity(MainActivity.show(this, trip.id, if (LocalDate.now() in trip) LocalDate.now() else start))
         finish()
